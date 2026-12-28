@@ -12,8 +12,8 @@ android {
         applicationId = "com.wristplayer.app"
         minSdk = 30
         targetSdk = 36
-        versionCode = 100001
-        versionName = "1.0"
+        versionCode = 100002
+        versionName = "2.0"
     }
     signingConfigs {
         create("shared") {
@@ -46,6 +46,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation("com.google.android.gms:play-services-wearable:20.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
+    implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.wear.compose:compose-material3:1.7.2")
     implementation("androidx.wear.compose:compose-foundation:1.7.2")
     implementation("androidx.wear.compose:compose-navigation:1.7.2")

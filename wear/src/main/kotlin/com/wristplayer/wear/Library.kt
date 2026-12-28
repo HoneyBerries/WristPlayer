@@ -1,10 +1,15 @@
 package com.wristplayer.wear
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
+import android.net.Uri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import com.wristplayer.protocol.PART_SUFFIX
+import com.wristplayer.protocol.WatchLibrary
+import com.wristplayer.protocol.WatchSong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,65 +18,121 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 
-data class Song(val file: File, val title: String, val artist: String) {
-    /** Media ID is the file name; [PlaybackService] turns it back into the file. */
+data class Song(
+    val file: File, val title: String, val artist: String, val album: String, val durationMs: Long, val art: File?,
+) {
+    /** The file name: unique, and the same across restarts. */
+    val id: String get() = file.name
+
     fun toMediaItem(): MediaItem = MediaItem.Builder()
-        .setMediaId(file.name)
-        .setUri(android.net.Uri.fromFile(file))
+        .setMediaId(id)
+        .setUri(Uri.fromFile(file))
         .setMediaMetadata(
-            MediaMetadata.Builder().setTitle(title).setArtist(artist.ifEmpty { null })
+            MediaMetadata.Builder()
+                .setTitle(title).setArtist(artist.ifEmpty { null }).setAlbumTitle(album.ifEmpty { null })
+                .setArtworkUri(art?.let(Uri::fromFile))
                 .setIsPlayable(true).setIsBrowsable(false).build()
         )
         .build()
 }
 
-/** The songs stored on this watch. Null until the first scan has finished. */
+/** The songs stored on this watch. */
 object Library {
     private val _songs = MutableStateFlow<List<Song>?>(null)
+    /** Null until the first scan has finished. */
     val songs: StateFlow<List<Song>?> = _songs
     private val scan = Mutex()
 
     fun dir(context: Context) = File(context.filesDir, "music").apply { mkdirs() }
+    private fun artDir(context: Context) = File(context.filesDir, "art").apply { mkdirs() }
 
-    suspend fun refresh(context: Context) = withContext(Dispatchers.IO) {
+    /** The songs, scanning first if that hasn't happened yet. */
+    suspend fun load(context: Context): List<Song> = songs.value ?: refresh(context)
+
+    suspend fun refresh(context: Context): List<Song> = withContext(Dispatchers.IO) {
         scan.withLock {
             // Reading tags is slow on a watch, so remember them between runs.
             val tags = context.getSharedPreferences("tags", Context.MODE_PRIVATE)
             val files = dir(context).listFiles { f -> f.isFile && !f.name.endsWith(PART_SUFFIX) }.orEmpty()
-            val keys = files.associateBy { "${it.name}|${it.length()}|${it.lastModified()}" }
+            val byKey = files.associateBy { "v2|${it.name}|${it.length()}|${it.lastModified()}" }
             val edit = tags.edit()
-            (tags.all.keys - keys.keys).forEach(edit::remove)
-            _songs.value = keys.map { (key, file) ->
-                val json = tags.getString(key, null) ?: readTags(file).also { edit.putString(key, it) }
+            (tags.all.keys - byKey.keys).forEach(edit::remove)
+            val found = byKey.map { (key, file) ->
+                val art = File(artDir(context), hash(key) + ".jpg")
+                val json = tags.getString(key, null) ?: readTags(file, art).also { edit.putString(key, it) }
                 val tag = JSONObject(json)
-                Song(file, tag.getString("title"), tag.getString("artist"))
+                Song(
+                    file, tag.getString("title"), tag.getString("artist"), tag.getString("album"),
+                    tag.getLong("duration"), art.takeIf { it.exists() }
+                )
             }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.title })
             edit.apply()
+            val artInUse = found.mapNotNull { it.art }.toSet()
+            artDir(context).listFiles()?.filter { it !in artInUse }?.forEach { it.delete() }
+            _songs.value = found
+            found
         }
     }
 
-    suspend fun delete(context: Context, song: Song) {
-        withContext(Dispatchers.IO) { song.file.delete() }
+    suspend fun delete(context: Context, ids: Set<String>) {
+        withContext(Dispatchers.IO) {
+            dir(context).listFiles()?.filter { it.name in ids }?.forEach { it.delete() }
+            Saved.update(context) { data ->
+                data.copy(
+                    favourites = data.favourites - ids,
+                    playlists = data.playlists.map { it.copy(songs = it.songs - ids) }
+                )
+            }
+        }
         refresh(context)
     }
 
-    private fun readTags(file: File): String {
-        var title: String? = null
-        var artist: String? = null
+    /** What the phone gets to see. */
+    suspend fun describe(context: Context) = WatchLibrary(
+        songs = load(context).map { WatchSong(it.id, it.title, it.artist, it.album, it.durationMs, it.file.length()) },
+        playlists = Saved.data(context).value.playlists,
+        freeBytes = dir(context).usableSpace,
+        totalBytes = dir(context).totalSpace,
+    )
+
+    private fun hash(text: String) =
+        MessageDigest.getInstance("SHA-1").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    private fun readTags(file: File, art: File): String {
+        val json = JSONObject().put("title", file.nameWithoutExtension)
+            .put("artist", "").put("album", "").put("duration", 0L)
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(file.path)
-            title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
-            artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+            fun tag(key: Int) = retriever.extractMetadata(key)?.trim().orEmpty()
+            tag(MediaMetadataRetriever.METADATA_KEY_TITLE).takeIf { it.isNotEmpty() }?.let { json.put("title", it) }
+            json.put("artist", tag(MediaMetadataRetriever.METADATA_KEY_ARTIST))
+            json.put("album", tag(MediaMetadataRetriever.METADATA_KEY_ALBUM))
+            json.put("duration", tag(MediaMetadataRetriever.METADATA_KEY_DURATION).toLongOrNull() ?: 0L)
+            retriever.embeddedPicture?.let { saveArt(it, art) }
         } catch (_: RuntimeException) {
-            // No readable tags: fall back to the file name.
+            // No readable tags: the file name has to do.
         } finally {
             retriever.release()
         }
-        return JSONObject()
-            .put("title", title?.takeIf { it.isNotBlank() } ?: file.nameWithoutExtension)
-            .put("artist", artist.orEmpty())
-            .toString()
+        return json.toString()
     }
+
+    /** Covers can be huge; keep one no bigger than the watch's screen. */
+    private fun saveArt(bytes: ByteArray, to: File) {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val side = minOf(bounds.outWidth, bounds.outHeight)
+        if (side <= 0) return
+        var sample = 1
+        while (side / (sample * 2) >= ART_SIZE) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return
+        to.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+        bitmap.recycle()
+    }
+
+    private const val ART_SIZE = 400
 }

@@ -52,11 +52,18 @@ class SendService : Service() {
             }
         }
 
+        fun retry(context: Context, transfer: Transfer) {
+            _transfers.update { l -> l.filter { it.id != transfer.id } }
+            send(context, listOf(transfer.uri))
+        }
+
         fun stop(context: Context) {
             context.startService(Intent(context, SendService::class.java).setAction(ACTION_STOP))
         }
 
         fun clearFinished() = _transfers.update { l -> l.filter { it.stage == Stage.WAITING || it.stage == Stage.SENDING } }
+
+        private val appScope = MainScope()
 
         private fun change(id: Long, edit: (Transfer) -> Transfer) =
             _transfers.update { l -> l.map { if (it.id == id) edit(it) else it } }
@@ -120,12 +127,22 @@ class SendService : Service() {
             getSystemService(NotificationManager::class.java)
                 .notify(1, notification("${next.name} ($left left)"))
             val problem = trySending(next)
+            // Show the new song in the watch's library without holding up the queue.
+            if (problem == null) refreshLibrary()
             change(next.id) {
                 if (problem == null) it.copy(stage = Stage.DONE, progress = 1f)
                 else it.copy(stage = Stage.FAILED, problem = problem)
             }
         }
         stopSelf()
+    }
+
+    private var refreshing: Job? = null
+
+    private fun refreshLibrary() {
+        refreshing?.cancel()
+        // Outlives this service, which stops after the last song.
+        refreshing = appScope.launch { delay(1500); WatchRepo.refresh(applicationContext) }
     }
 
     /** Returns null on success, otherwise what went wrong. */
@@ -161,6 +178,8 @@ class SendService : Service() {
         withSizedStream(transfer.uri) { song, size ->
             val client = Wearable.getChannelClient(this)
             val header = SongHeader(SongHeader.safeName(transfer.name), size)
+            val onWatch = WatchRepo.state.value.library?.songs.orEmpty()
+            if (onWatch.any { it.id == header.name && it.size == size }) return@withSizedStream
             val channel = client.openChannel(node.id, header.toPath()).await()
             openChannel = channel
             try {

@@ -45,7 +45,7 @@ data class SongHeader(val name: String, val size: Long) {
     }
 }
 
-/** Phone side: writes the song, reporting the bytes sent so far. */
+/** Copies the song, reporting the bytes sent so far. */
 fun sendSong(song: InputStream, out: OutputStream, onProgress: (Long) -> Unit) {
     val buffer = ByteArray(32 * 1024)
     var sent = 0L
@@ -63,12 +63,15 @@ fun sendSong(song: InputStream, out: OutputStream, onProgress: (Long) -> Unit) {
  * Watch side: saves the song into [dir]. It only appears under its real name once every
  * byte has arrived, so a dropped connection never leaves a half song in the library.
  */
-fun receiveSong(header: SongHeader, input: InputStream, dir: File, freeBytes: Long): Reply {
+fun receiveSong(
+    header: SongHeader, input: InputStream, dir: File, freeBytes: Long, onProgress: (Long) -> Unit = {},
+): Reply {
     if (freeBytes < header.size + SPARE_BYTES) return Reply.NO_SPACE
     dir.mkdirs()
     val part = File.createTempFile("incoming", PART_SUFFIX, dir)
     try {
-        val received = part.outputStream().use { input.copyTo(it, 32 * 1024) }
+        var received = 0L
+        part.outputStream().use { out -> sendSong(input, out) { received = it; onProgress(it) } }
         if (received != header.size) return Reply.INCOMPLETE
         return if (part.renameTo(File(dir, header.name))) Reply.SAVED else Reply.FAILED
     } finally {

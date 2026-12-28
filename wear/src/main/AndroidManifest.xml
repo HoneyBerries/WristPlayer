@@ -32,5 +32,13 @@
                 <data android:scheme="wear" android:host="*" android:pathPrefix="/song/"/>
             </intent-filter>
         </service>
+
+        <!-- Separate from SongReceiverService so the phone gets answers while a song is arriving. -->
+        <service android:name=".LibraryService" android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.REQUEST_RECEIVED"/>
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/library/"/>
+            </intent-filter>
+        </service>
     </application>
 </manifest>

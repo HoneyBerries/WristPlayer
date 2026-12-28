@@ -1,104 +1,189 @@
 package com.wristplayer.wear
 
-import android.content.Context
-import android.content.Intent
-import android.media.AudioManager
-import android.provider.Settings
-import androidx.compose.foundation.basicMarquee
-import androidx.compose.foundation.focusable
+import android.net.Uri
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.rotary.onRotaryScrollEvent
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.ScalingLazyListScope
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
-import androidx.wear.compose.foundation.requestFocusOnHierarchyActive
 import androidx.wear.compose.material3.*
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/** The ways to browse; [open] narrows a kind down to one artist, album or playlist. */
+private enum class Kind(val title: String, val icon: Int) {
+    SONGS("Songs", R.drawable.ic_note),
+    FAVOURITES("Favourites", R.drawable.ic_heart),
+    PLAYLISTS("Playlists", R.drawable.ic_playlist),
+    ARTISTS("Artists", R.drawable.ic_person),
+    ALBUMS("Albums", R.drawable.ic_album),
+}
+
 @Composable
-fun WristPlayerApp(player: Player?) = MaterialTheme {
+fun WristPlayerApp(player: Player?) = SunsetTheme {
     AppScaffold {
         val nav = rememberSwipeDismissableNavController()
         // The nav host holds on to the content it was first given, when the player had not
         // connected yet, so the screens must read the current one through a State.
         val current by rememberUpdatedState(player)
-        SwipeDismissableNavHost(nav, startDestination = "songs") {
-            composable("songs") { SongsScreen(current) { nav.navigate("player") { launchSingleTop = true } } }
-            composable("player") { PlayerScreen(current) }
+        val openPlayer = { nav.navigate("player") { launchSingleTop = true } }
+        SwipeDismissableNavHost(nav, startDestination = "home") {
+            composable("home") {
+                HomeScreen(current, openPlayer) { nav.navigate(if (it == Kind.SONGS || it == Kind.FAVOURITES) "songs/$it/-" else "groups/$it") }
+            }
+            composable("groups/{kind}") { entry ->
+                val kind = Kind.valueOf(entry.arguments!!.getString("kind")!!)
+                GroupsScreen(kind) { nav.navigate("songs/$kind/${Uri.encode(it)}") }
+            }
+            composable("songs/{kind}/{group}") { entry ->
+                val args = entry.arguments!!
+                SongsScreen(current, Kind.valueOf(args.getString("kind")!!), args.getString("group")!!, openPlayer)
+            }
+            composable("player") { PlayerScreen(current) { nav.navigate("options") } }
+            composable("options") { OptionsScreen(current) }
         }
     }
 }
 
 @Composable
-private fun SongsScreen(player: Player?, openPlayer: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+private fun HomeScreen(player: Player?, openPlayer: () -> Unit, open: (Kind) -> Unit) {
     val songs by Library.songs.collectAsState()
+    val incoming by SongReceiverService.incoming.collectAsState()
     val now = rememberPlayback(player)
-    val list = rememberScalingLazyListState()
-    var toDelete by remember { mutableStateOf<Song?>(null) }
-
-    fun play(all: List<Song>, start: Int, shuffle: Boolean) {
-        val p = player ?: return
-        p.shuffleModeEnabled = shuffle
-        p.setMediaItems(all.map(Song::toMediaItem), start, C.TIME_UNSET)
-        p.prepare()
-        p.play()
-        openPlayer()
-    }
-
-    ScreenScaffold(scrollState = list) { padding ->
-        val all = songs
-        ScalingLazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = padding) {
-            item { ListHeader { Text(if (all.isNullOrEmpty()) "Wrist Player" else "${all.size} song${if (all.size == 1) "" else "s"}") } }
-            if (all == null) {
-                item { CircularProgressIndicator() }
-            } else if (all.isEmpty()) {
-                item {
-                    Text(
-                        "No songs yet. Open Wrist Player on your phone to send some.",
-                        Modifier.fillMaxWidth(), textAlign = TextAlign.Center
-                    )
-                }
-            } else {
-                if (now.title.isNotEmpty()) item {
-                    Button(onClick = openPlayer, modifier = Modifier.fillMaxWidth(),
-                        icon = { Icon(painterResource(R.drawable.ic_note), null) },
-                        secondaryLabel = { Text(now.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                    ) { Text("Now playing") }
-                }
-                item {
-                    FilledTonalButton(onClick = { play(all, all.indices.random(), true) },
-                        modifier = Modifier.fillMaxWidth(),
-                        icon = { Icon(painterResource(R.drawable.ic_shuffle), null) }
-                    ) { Text("Shuffle all") }
-                }
-                items(all, key = { it.file.name }) { song ->
-                    FilledTonalButton(
-                        onClick = { play(all, all.indexOf(song), false) },
-                        onLongClick = { toDelete = song },
-                        onLongClickLabel = "Delete",
-                        modifier = Modifier.fillMaxWidth(),
-                        secondaryLabel = if (song.artist.isEmpty()) null else ({
-                            Text(song.artist, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        })
-                    ) { Text(song.title, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+    val all = songs
+    ListScreen {
+        item { ListHeader { Text("Wrist Player", color = Sunset.Amber) } }
+        incoming?.let {
+            item {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+                    Text("Receiving ${it.name}", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(4.dp))
+                    LinearProgressIndicator(progress = { it.progress }, modifier = Modifier.fillMaxWidth())
                 }
             }
+        }
+        if (all == null) {
+            item { CircularProgressIndicator() }
+        } else if (all.isEmpty()) {
+            item { Hint("No songs yet. Open Wrist Player on your phone to send some.") }
+        } else {
+            if (now.title.isNotEmpty()) item {
+                val song = all.find { it.id == now.id }
+                FilledTonalButton(
+                    onClick = openPlayer, modifier = Modifier.fillMaxWidth(),
+                    icon = { Cover(now.title, song?.art, 32.dp) },
+                    secondaryLabel = { Text(if (now.playing) "Playing now" else "Continue", color = Sunset.Amber) }
+                ) { Text(now.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
+            item {
+                Button(
+                    onClick = { player?.run { playSongs(all, all.indices.random(), shuffle = true); openPlayer() } },
+                    modifier = Modifier.fillMaxWidth().background(Sunset.glow, ButtonDefaults.shape),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
+                    icon = { Icon(painterResource(R.drawable.ic_shuffle), null) }
+                ) { Text("Shuffle all") }
+            }
+            items(Kind.entries) { kind ->
+                FilledTonalButton(
+                    onClick = { open(kind) }, modifier = Modifier.fillMaxWidth(),
+                    icon = { Icon(painterResource(kind.icon), null, tint = listOf(Sunset.Amber, Sunset.Pink, Sunset.Violet, Sunset.Coral)[kind.ordinal % 4]) }
+                ) { Text(kind.title) }
+            }
+        }
+    }
+}
+
+/** Artists, albums or playlists. */
+@Composable
+private fun GroupsScreen(kind: Kind, open: (String) -> Unit) {
+    val songs by Library.songs.collectAsState()
+    val saved by Saved.data(LocalContext.current).collectAsState()
+    // ID to open, name, number of songs
+    val groups = remember(songs, saved) {
+        val all = songs.orEmpty()
+        when (kind) {
+            Kind.PLAYLISTS -> saved.playlists.map { Triple(it.id, it.name, it.songs.size) }
+            Kind.ALBUMS -> all.groupBy { it.album }.map { (name, list) -> Triple(name, name.ifEmpty { "No album" }, list.size) }
+            else -> all.groupBy { it.artist }.map { (name, list) -> Triple(name, name.ifEmpty { "Unknown artist" }, list.size) }
+        }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.second })
+    }
+    ListScreen {
+        item { ListHeader { Text(kind.title, color = Sunset.Amber) } }
+        if (groups.isEmpty()) item { Hint("Make playlists in the phone app and they'll show up here.") }
+        items(groups, key = { it.first }) { (id, name, count) ->
+            FilledTonalButton(
+                onClick = { open(id) }, modifier = Modifier.fillMaxWidth(),
+                icon = { Cover(name, null, 32.dp) },
+                secondaryLabel = { Text(songCount(count)) }
+            ) { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+    }
+}
+
+@Composable
+private fun SongsScreen(player: Player?, kind: Kind, group: String, openPlayer: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val library by Library.songs.collectAsState()
+    val saved by Saved.data(context).collectAsState()
+    val now = rememberPlayback(player)
+    var toDelete by remember { mutableStateOf<Song?>(null) }
+
+    val playlist = saved.playlists.find { it.id == group }
+    val songs = remember(library, saved) {
+        val all = library.orEmpty()
+        when (kind) {
+            Kind.SONGS -> all
+            Kind.FAVOURITES -> all.filter { it.id in saved.favourites }
+            Kind.ARTISTS -> all.filter { it.artist == group }
+            Kind.ALBUMS -> all.filter { it.album == group }
+            Kind.PLAYLISTS -> all.associateBy { it.id }.let { byId -> playlist?.songs.orEmpty().mapNotNull(byId::get) }
+        }
+    }
+    val title = when (kind) {
+        Kind.SONGS, Kind.FAVOURITES -> kind.title
+        Kind.PLAYLISTS -> playlist?.name.orEmpty()
+        Kind.ARTISTS -> group.ifEmpty { "Unknown artist" }
+        Kind.ALBUMS -> group.ifEmpty { "No album" }
+    }
+    fun play(start: Int, shuffle: Boolean) { player?.run { playSongs(songs, start, shuffle); openPlayer() } }
+
+    ListScreen {
+        item { ListHeader { Text(title, color = Sunset.Amber, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
+        if (songs.isEmpty()) item {
+            Hint(if (kind == Kind.FAVOURITES) "Tap the heart while a song plays to keep it here." else "Nothing here.")
+        } else item {
+            Button(onClick = { play(songs.indices.random(), true) }, modifier = Modifier.fillMaxWidth(),
+                icon = { Icon(painterResource(R.drawable.ic_shuffle), null) }) { Text("Shuffle") }
+        }
+        items(songs, key = { it.id }) { song ->
+            FilledTonalButton(
+                onClick = { play(songs.indexOf(song), false) },
+                onLongClick = { toDelete = song }, onLongClickLabel = "Delete",
+                modifier = Modifier.fillMaxWidth(),
+                icon = { Cover(song.title, song.art, 32.dp) },
+                secondaryLabel = if (song.artist.isEmpty()) null else ({
+                    Text(song.artist, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                })
+            ) {
+                Text(song.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    color = if (song.id == now.id) Sunset.Coral else MaterialTheme.colorScheme.onSurface)
+            }
+        }
+        if (songs.isNotEmpty()) item {
+            Text("Hold a song to delete it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 
@@ -112,16 +197,8 @@ private fun SongsScreen(player: Player?, openPlayer: () -> Unit) {
         text = { Text(shown?.title.orEmpty(), textAlign = TextAlign.Center) },
         confirmButton = {
             AlertDialogDefaults.ConfirmButton(onClick = {
-                val song = toDelete
+                toDelete?.let { scope.launch { Library.delete(context.applicationContext, setOf(it.id)) } }
                 toDelete = null
-                if (song != null) {
-                    player?.let { p ->
-                        (p.mediaItemCount - 1 downTo 0)
-                            .filter { p.getMediaItemAt(it).mediaId == song.file.name }
-                            .forEach(p::removeMediaItem)
-                    }
-                    scope.launch { Library.delete(context.applicationContext, song) }
-                }
             })
         },
         dismissButton = { AlertDialogDefaults.DismissButton(onClick = { toDelete = null }) }
@@ -129,145 +206,14 @@ private fun SongsScreen(player: Player?, openPlayer: () -> Unit) {
 }
 
 @Composable
-private fun PlayerScreen(player: Player?) {
-    val context = LocalContext.current
-    val now = rememberPlayback(player)
-    val audio = remember { context.getSystemService(AudioManager::class.java) }
-    val maxVolume = remember { audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) }
-    var volume by remember { mutableIntStateOf(0) }
-    var volumeTurns by remember { mutableIntStateOf(0) }
-    var showVolume by remember { mutableStateOf(false) }
-    var turned by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(volumeTurns) {
-        if (volumeTurns > 0) { showVolume = true; delay(1500); showVolume = false }
-    }
-
-    // A State, because the ring keeps the first progress lambda it is given.
-    val ring by rememberUpdatedState(if (showVolume) volume / maxVolume.toFloat() else now.progress)
-
-    // The crown changes the volume here.
-    ScreenScaffold {
-        Box(
-            Modifier.fillMaxSize()
-                .onRotaryScrollEvent {
-                    turned += it.verticalScrollPixels
-                    val steps = (turned / 60f).toInt()
-                    if (steps != 0) {
-                        turned -= steps * 60f
-                        repeat(kotlin.math.abs(steps)) {
-                            audio.adjustStreamVolume(
-                                AudioManager.STREAM_MUSIC,
-                                if (steps > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER, 0
-                            )
-                        }
-                        volume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-                        volumeTurns++
-                    }
-                    true
-                }
-                .requestFocusOnHierarchyActive()
-                .focusable(),
-            contentAlignment = Alignment.Center
-        ) {
-            CircularProgressIndicator(
-                progress = { ring },
-                modifier = Modifier.fillMaxSize().padding(4.dp), strokeWidth = 5.dp
-            )
-            Column(
-                Modifier.fillMaxSize().padding(horizontal = 22.dp),
-                Arrangement.spacedBy(6.dp, Alignment.CenterVertically), Alignment.CenterHorizontally
-            ) {
-                Column(Modifier.padding(horizontal = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(now.title.ifEmpty { "Nothing playing" }, Modifier.basicMarquee(),
-                        style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                    Text(
-                        when {
-                            showVolume -> "Volume ${volume * 100 / maxVolume}%"
-                            now.needsEarbuds -> "Connect earbuds"
-                            now.failed -> "Can't play this file"
-                            else -> now.artist
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { player?.seekToPrevious() }) { Icon(painterResource(R.drawable.ic_previous), "Previous") }
-                    FilledIconButton(
-                        onClick = {
-                            player?.run {
-                                if (now.playing) pause()
-                                else {
-                                    if (playbackState == Player.STATE_IDLE) prepare()
-                                    if (playbackState == Player.STATE_ENDED) seekToDefaultPosition(0)
-                                    // Toggling again reopens the earbuds picker if it was dismissed.
-                                    pause(); play()
-                                }
-                            }
-                        },
-                        modifier = Modifier.size(60.dp)
-                    ) {
-                        if (now.playing) Icon(painterResource(R.drawable.ic_pause), "Pause", Modifier.size(32.dp))
-                        else Icon(painterResource(R.drawable.ic_play), "Play", Modifier.size(32.dp))
-                    }
-                    IconButton(onClick = { player?.seekToNext() }) { Icon(painterResource(R.drawable.ic_next), "Next") }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    IconToggleButton(
-                        checked = now.shuffle,
-                        onCheckedChange = { player?.shuffleModeEnabled = it },
-                        modifier = Modifier.size(40.dp)
-                    ) { Icon(painterResource(R.drawable.ic_shuffle), "Shuffle") }
-                    IconButton(onClick = { openEarbudsPicker(context) }, modifier = Modifier.size(40.dp)) {
-                        Icon(painterResource(R.drawable.ic_earbuds), "Connect earbuds")
-                    }
-                }
-            }
-        }
+fun ListScreen(content: ScalingLazyListScope.() -> Unit) {
+    val list = rememberScalingLazyListState()
+    ScreenScaffold(scrollState = list) { padding ->
+        ScalingLazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = padding, content = content)
     }
 }
 
-private fun openEarbudsPicker(context: Context) {
-    // Extras documented for Wear OS: only audio devices, and close once one is connected.
-    val intent = Intent(Settings.ACTION_BLUETOOTH_SETTINGS)
-        .putExtra("EXTRA_CONNECTION_ONLY", true)
-        .putExtra("EXTRA_CLOSE_ON_CONNECT", true)
-        .putExtra("android.bluetooth.devicepicker.extra.FILTER_TYPE", 1)
-    runCatching { context.startActivity(intent) }
-}
-
-private data class Playback(
-    val title: String = "", val artist: String = "", val playing: Boolean = false, val shuffle: Boolean = false,
-    val needsEarbuds: Boolean = false, val failed: Boolean = false, val progress: Float = 0f,
-)
-
-/** What the player is doing, kept up to date while on screen. */
 @Composable
-private fun rememberPlayback(player: Player?): Playback {
-    var state by remember { mutableStateOf(Playback()) }
-    DisposableEffect(player) {
-        val listener = object : Player.Listener {
-            override fun onEvents(p: Player, events: Player.Events) { state = p.snapshot() }
-        }
-        player?.addListener(listener)
-        state = player?.snapshot() ?: Playback()
-        onDispose { player?.removeListener(listener) }
-    }
-    LaunchedEffect(player, state.playing) {
-        while (state.playing && player != null) { delay(1000); state = player.snapshot() }
-    }
-    return state
-}
+private fun Hint(text: String) = Text(text, Modifier.fillMaxWidth().padding(horizontal = 8.dp), textAlign = TextAlign.Center)
 
-private fun Player.snapshot() = Playback(
-    title = currentMediaItem?.mediaMetadata?.title?.toString().orEmpty(),
-    artist = currentMediaItem?.mediaMetadata?.artist?.toString().orEmpty(),
-    // Counts brief buffering as playing, so the button doesn't flicker.
-    playing = playWhenReady && (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING) &&
-        playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_UNSUITABLE_AUDIO_OUTPUT,
-    shuffle = shuffleModeEnabled,
-    needsEarbuds = playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_UNSUITABLE_AUDIO_OUTPUT,
-    failed = playerError != null,
-    progress = if (duration > 0) (currentPosition.toFloat() / duration).coerceIn(0f, 1f) else 0f,
-)
+private fun songCount(n: Int) = if (n == 1) "1 song" else "$n songs"
