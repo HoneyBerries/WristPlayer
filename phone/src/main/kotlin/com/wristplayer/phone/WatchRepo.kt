@@ -35,6 +35,8 @@ object WatchRepo {
     private val oneAtATime = Mutex()
     /** For changes that must finish even if the screen that asked is closed. */
     private val appScope = MainScope()
+    /** The latest playlist save or delete, so an editor recreated meanwhile can still learn how it went. */
+    private var playlistChange: Pair<String, Deferred<Boolean>>? = null
 
     /** [reload] also re-reads the watch's library when it was already connected. */
     suspend fun checkConnection(context: Context, reload: Boolean = false) {
@@ -61,10 +63,16 @@ object WatchRepo {
     fun deleteSongs(context: Context, ids: Collection<String>) =
         change(context, LibraryRequest.DELETE_SONGS, JSONArray(ids).toString())
 
-    fun savePlaylist(context: Context, playlist: Playlist) =
-        change(context, LibraryRequest.SAVE_PLAYLIST, playlist.toJson().toString())
+    fun savePlaylist(context: Context, playlist: Playlist) {
+        playlistChange = playlist.id to change(context, LibraryRequest.SAVE_PLAYLIST, playlist.toJson().toString())
+    }
 
-    fun deletePlaylist(context: Context, id: String) = change(context, LibraryRequest.DELETE_PLAYLIST, id)
+    fun deletePlaylist(context: Context, id: String) {
+        playlistChange = id to change(context, LibraryRequest.DELETE_PLAYLIST, id)
+    }
+
+    /** Whether the latest save or delete of this playlist worked, or null if there hasn't been one. */
+    fun playlistResult(id: String): Deferred<Boolean>? = playlistChange?.takeIf { it.first == id }?.second
 
     private fun change(context: Context, path: String, data: String): Deferred<Boolean> {
         val app = context.applicationContext

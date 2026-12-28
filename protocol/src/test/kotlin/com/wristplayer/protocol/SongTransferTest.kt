@@ -124,6 +124,20 @@ class SongTransferTest {
         assertEquals("Mr. Brightside", SongHeader.safeName("Mr. Brightside"))
     }
 
+    @Test fun namesNeverLookLikePartFiles() {
+        val names = listOf(
+            "a.part", "a.PART", "a.Part . .", ".part.part", "x".repeat(60) + ".part", "y".repeat(200) + ".part",
+        )
+        for (name in names) {
+            val safe = SongHeader.safeName(name)
+            assertFalse(safe, safe.endsWith(PART_SUFFIX, ignoreCase = true))
+            assertEquals(name, safe, SongHeader.safeName(safe))
+            assertEquals(name, safe, SongHeader.parse(SongHeader(name, 1).toPath())!!.name)
+        }
+        assertEquals("a_part", SongHeader.safeName("a.part"))
+        assertEquals("a.part.mp3", SongHeader.safeName("a.part.mp3"))
+    }
+
     @Test fun aFullWatchStillTakesTheWholeSong() {
         val input = ByteArray(200_000).inputStream()
         assertEquals(Reply.NO_SPACE, receiveSong(SongHeader("a.mp3", 200_000), input, tmp.root, 1000))

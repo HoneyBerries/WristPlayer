@@ -39,8 +39,14 @@ data class SongHeader(val name: String, val size: Long) {
          * Both sides run it, so running it twice must change nothing.
          */
         fun safeName(raw: String): String {
-            val clean = raw.replace(Regex("[/\\\\\\p{Cntrl}]"), "_")
+            var clean = raw.replace(Regex("[/\\\\\\p{Cntrl}]"), "_")
                 .trimStart { it == '.' || it.isWhitespace() }.trimEnd()
+            // The watch deletes files ending in PART_SUFFIX as cut-off transfers, so "a.part" becomes "a_part".
+            val trimmed = clean.trimEnd { it == '.' || it.isWhitespace() }
+            if (trimmed.endsWith(PART_SUFFIX, ignoreCase = true)) {
+                val dot = trimmed.length - PART_SUFFIX.length
+                clean = trimmed.replaceRange(dot, dot + 1, "_")
+            }
             val ext = extensionOf(clean)
             var base = if (ext.isEmpty()) clean.trimEnd { it == '.' || it.isWhitespace() } else clean.dropLast(ext.length + 1)
             if (base.length > MAX_NAME) {

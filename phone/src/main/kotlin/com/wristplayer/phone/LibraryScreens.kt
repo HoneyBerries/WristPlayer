@@ -33,40 +33,47 @@ fun SongsScreen(watch: WatchState) {
     // Songs may have been deleted on the watch in the meantime.
     val selected = picked.filter { id -> library.songs.any { it.id == id } }
     val connected = watch.status is WatchStatus.Ready
+    // Forget them for good, so a song sent again under the same name doesn't come back ticked.
+    LaunchedEffect(library) { picked = selected }
+    val shown = library.songs.matching(search)
+    val hidden = selected.size - shown.count { it.id in selected }
 
     BackHandler(selected.isNotEmpty()) { picked = emptyList() }
     Column {
         Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (selected.isEmpty()) {
-                SearchField(search, Modifier.weight(1f)) { search = it }
-                IconButton(onClick = { scope.launch { WatchRepo.refresh(context) } }, enabled = connected && !watch.busy) {
-                    if (watch.busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    else Icon(painterResource(R.drawable.ic_refresh), "Refresh")
-                }
-            } else {
-                Text("${selected.size} selected", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            SearchField(search, Modifier.weight(1f)) { search = it }
+            IconButton(onClick = { scope.launch { WatchRepo.refresh(context) } }, enabled = connected && !watch.busy) {
+                if (watch.busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                else Icon(painterResource(R.drawable.ic_refresh), "Refresh")
+            }
+        }
+        if (selected.isNotEmpty()) {
+            Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                val notShown = if (hidden > 0) " ($hidden not shown)" else ""
+                Text("${selected.size} selected$notShown", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 TextButton(onClick = { picked = emptyList() }) { Text("Cancel") }
                 IconButton(onClick = { confirm = true }, enabled = connected && !watch.busy) {
                     Icon(painterResource(R.drawable.ic_delete), "Delete from watch", tint = MaterialTheme.colorScheme.error)
                 }
             }
         }
-        val shown = library.songs.matching(search)
         if (shown.isEmpty()) Empty(if (library.songs.isEmpty()) "No songs on your watch yet. Add some from the Send tab." else "No songs match.")
         LazyColumn(Modifier.fillMaxSize()) {
             items(shown, key = { it.id }) { SongRow(it, it.id in selected) { picked = selected.toggle(it.id) } }
         }
     }
-    if (confirm) AlertDialog(
+    if (confirm && selected.isNotEmpty()) AlertDialog(
         onDismissRequest = { confirm = false },
         title = { Text("Delete ${songCount(selected.size)} from the watch?") },
-        text = { Text("The files on your phone stay where they are.") },
+        text = {
+            val included = if (hidden > 0) "This includes ${songCount(hidden)} hidden by your search. " else ""
+            Text(included + "The files on your phone stay where they are.")
+        },
         confirmButton = {
             TextButton(onClick = {
                 confirm = false
-                // Started outside the launch, so it happens even if this screen goes away.
-                val deleted = WatchRepo.deleteSongs(context, selected)
-                scope.launch { if (deleted.await()) picked = emptyList() }
+                // Deleted songs leave the selection once the watch's new library arrives.
+                WatchRepo.deleteSongs(context, selected)
             }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
         },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } }
@@ -107,30 +114,46 @@ fun PlaylistEditor(
     library: WatchLibrary?, id: String?, snackbar: SnackbarHostState, onUnsaved: (Boolean) -> Unit, close: () -> Unit,
 ) {
     val context = LocalContext.current.applicationContext
-    val scope = rememberCoroutineScope()
     val watch by WatchRepo.state.collectAsState()
     val old = remember { library?.playlists?.find { it.id == id } }
-    var name by rememberSaveable { mutableStateOf(old?.name.orEmpty()) }
-    var chosen by rememberSaveable { mutableStateOf(old?.songs.orEmpty()) }
+    // Saved, so that "changed" still means changed by the user after the screen is recreated.
+    val oldName = rememberSaveable { old?.name.orEmpty() }
+    val oldSongs = rememberSaveable { old?.songs.orEmpty() }
+    var name by rememberSaveable { mutableStateOf(oldName) }
+    var chosen by rememberSaveable { mutableStateOf(oldSongs) }
     var search by rememberSaveable { mutableStateOf("") }
     var confirm by remember { mutableStateOf(false) }
+    var discard by remember { mutableStateOf(false) }
+    // A save or delete has been asked for and its result isn't in yet.
+    var waiting by rememberSaveable { mutableStateOf(false) }
     val newId = rememberSaveable { id ?: UUID.randomUUID().toString() }
-    val canSave = name.isNotBlank() && chosen.isNotEmpty() && !watch.busy
-    val unsaved = name != old?.name.orEmpty() || chosen != old?.songs.orEmpty()
+    // Songs may have been deleted on the watch. Without a library we can't tell, so all are kept.
+    val present = remember(library) { library?.songs?.mapTo(HashSet()) { it.id } }
+    fun stillThere(songs: List<String>) = if (present == null) songs else songs.filter { it in present }
+    val kept = stillThere(chosen)
+    val canSave = name.isNotBlank() && kept.isNotEmpty() && library != null && !watch.busy && !waiting
+    val unsaved = name != oldName || kept != stillThere(oldSongs)
     SideEffect { onUnsaved(unsaved) }
+    LaunchedEffect(waiting) {
+        if (!waiting) return@LaunchedEffect
+        // Null if the app was restarted in the meantime; then stay here with the changes.
+        if (WatchRepo.playlistResult(newId)?.await() == true) close() else waiting = false
+    }
 
-    BackHandler(onBack = close)
+    // Leaving can't call off a save that's under way, so wait to see whether it worked.
+    val back = { if (!waiting) { if (unsaved) discard = true else close() } }
+    BackHandler(onBack = back)
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text(if (id == null) "New playlist" else "Edit playlist") },
-                navigationIcon = { IconButton(onClick = close) { Icon(painterResource(R.drawable.ic_back), "Back") } },
+                navigationIcon = { IconButton(onClick = back, enabled = !waiting) { Icon(painterResource(R.drawable.ic_back), "Back") } },
                 actions = {
-                    if (id != null) IconButton(onClick = { confirm = true }, enabled = !watch.busy) { Icon(painterResource(R.drawable.ic_delete), "Delete playlist") }
+                    if (id != null) IconButton(onClick = { confirm = true }, enabled = !watch.busy && !waiting) { Icon(painterResource(R.drawable.ic_delete), "Delete playlist") }
                     Button(enabled = canSave, onClick = {
-                        val saved = WatchRepo.savePlaylist(context, Playlist(newId, name.trim(), chosen))
-                        scope.launch { if (saved.await()) close() }
+                        WatchRepo.savePlaylist(context, Playlist(newId, name.trim(), kept))
+                        waiting = true
                     }) { Text("Save") }
                     Spacer(Modifier.width(8.dp))
                 }
@@ -139,7 +162,7 @@ fun PlaylistEditor(
     ) { inner ->
         Column(Modifier.padding(inner).imePadding()) {
             OutlinedTextField(name, { name = it.take(40) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), label = { Text("Name") }, singleLine = true)
-            Text("${songCount(chosen.size)} · plays in the order you tick them", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("${songCount(kept.size)} · plays in the order you tick them", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             SearchField(search, Modifier.padding(horizontal = 16.dp).fillMaxWidth()) { search = it }
             LazyColumn(Modifier.fillMaxSize()) {
                 items(library?.songs.orEmpty().matching(search), key = { it.id }) {
@@ -155,11 +178,22 @@ fun PlaylistEditor(
         confirmButton = {
             TextButton(onClick = {
                 confirm = false
-                val deleted = WatchRepo.deletePlaylist(context, newId)
-                scope.launch { if (deleted.await()) close() }
+                WatchRepo.deletePlaylist(context, newId)
+                waiting = true
             }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
         },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } }
+    )
+    if (discard) AlertDialog(
+        onDismissRequest = { discard = false },
+        title = { Text("Discard changes?") },
+        confirmButton = {
+            TextButton(onClick = {
+                discard = false
+                close()
+            }) { Text("Discard", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton(onClick = { discard = false }) { Text("Keep editing") } }
     )
 }
 

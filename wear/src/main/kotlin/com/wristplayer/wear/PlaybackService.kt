@@ -7,6 +7,7 @@ import androidx.annotation.OptIn
 import androidx.core.content.edit
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -19,6 +20,7 @@ import androidx.media3.ui.WearUnsuitableOutputPlaybackSuppressionResolverListene
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.wristplayer.protocol.strings
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -36,11 +38,17 @@ class PlaybackService : MediaSessionService() {
     companion object {
         /** When to stop playing, in [System.currentTimeMillis] time; null when the timer is off. */
         val sleepAt = MutableStateFlow<Long?>(null)
+        /** The title of the unplayable song just passed over, for a short while; null otherwise. */
+        val skipped = MutableStateFlow<String?>(null)
+        private const val SKIPPED_MS = 8_000L
     }
 
     private val scope = MainScope()
     private var session: MediaSession? = null
     private lateinit var player: ExoPlayer
+    /** The last move was to an earlier song, so an unplayable one is skipped that way too. */
+    private var backwards = false
+    private var forgetSkipped: Job? = null
     /** Goes up when playback resumes, to restart the sleep timer's wait. */
     private val resumes = MutableStateFlow(0)
 
@@ -61,7 +69,7 @@ class PlaybackService : MediaSessionService() {
         val openApp = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
         )
-        session = MediaSession.Builder(this, player)
+        session = MediaSession.Builder(this, NoteDirection(player))
             .setSessionActivity(openApp)
             .setCallback(FindSongs())
             .build()
@@ -71,8 +79,13 @@ class PlaybackService : MediaSessionService() {
             // Songs deleted here or from the phone also leave the queue.
             Library.songs.filterNotNull().collect { songs ->
                 val ids = songs.mapTo(HashSet()) { it.id }
+                // With "This song", removing the current song would end playback: there is no
+                // "next" to move on to. Turn repeat off while the queue changes.
+                val repeat = player.repeatMode
+                if (repeat == Player.REPEAT_MODE_ONE) player.repeatMode = Player.REPEAT_MODE_OFF
                 for (i in player.mediaItemCount - 1 downTo 0)
                     if (player.getMediaItemAt(i).mediaId !in ids) player.removeMediaItem(i)
+                player.repeatMode = repeat
             }
         }
         scope.launch {
@@ -94,6 +107,7 @@ class PlaybackService : MediaSessionService() {
         savePosition()
         scope.cancel()
         sleepAt.value = null
+        skipped.value = null
         session?.release()
         session = null
         player.release()
@@ -152,7 +166,10 @@ class PlaybackService : MediaSessionService() {
         private var errorsInARow = 0
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            if (isPlaying && !player.currentTracks.cantPlayAudio) errorsInARow = 0
+            if (isPlaying && !player.currentTracks.cantPlayAudio) {
+                errorsInARow = 0
+                backwards = false
+            }
         }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -184,10 +201,48 @@ class PlaybackService : MediaSessionService() {
 
         /** One broken file shouldn't end the music, but don't spin through a whole broken library. */
         private fun skipOn(): Boolean {
-            if (++errorsInARow > 5 || !player.hasNextMediaItem() || player.repeatMode == Player.REPEAT_MODE_ONE) return false
-            player.seekToNextMediaItem()
+            if (++errorsInARow > 5 || player.repeatMode == Player.REPEAT_MODE_ONE) return false
+            if (!player.hasPreviousMediaItem()) backwards = false // nothing earlier: go forwards
+            if (!backwards && !player.hasNextMediaItem()) return false
+            showSkipped(player.currentMediaItem?.mediaMetadata?.title?.toString().orEmpty())
+            if (backwards) player.seekToPreviousMediaItem() else player.seekToNextMediaItem()
             player.prepare()
             return true
+        }
+    }
+
+    /** Replaces any message still showing, so several broken songs don't pile up. */
+    private fun showSkipped(title: String) {
+        skipped.value = title
+        forgetSkipped?.cancel()
+        forgetSkipped = scope.launch {
+            delay(SKIPPED_MS)
+            skipped.value = null
+        }
+    }
+
+    /** What the screen, earbuds and notification control: remembers which way they last moved. */
+    private inner class NoteDirection(player: Player) : ForwardingPlayer(player) {
+        override fun seekToPrevious() = back { super.seekToPrevious() }
+        override fun seekToPreviousMediaItem() = back { super.seekToPreviousMediaItem() }
+
+        override fun seekToNext() {
+            backwards = false
+            super.seekToNext()
+        }
+
+        override fun seekToNextMediaItem() {
+            backwards = false
+            super.seekToNextMediaItem()
+        }
+
+        private fun back(seek: () -> Unit) {
+            val before = backwards
+            val from = currentMediaItemIndex
+            backwards = true
+            seek()
+            // Previous may only have restarted the current song.
+            if (currentMediaItemIndex == from) backwards = before
         }
     }
 
@@ -196,6 +251,7 @@ class PlaybackService : MediaSessionService() {
         override fun onAddMediaItems(
             mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: List<MediaItem>
         ): ListenableFuture<List<MediaItem>> {
+            backwards = false // a new queue
             val byId = Library.songs.value.orEmpty().associateBy { it.id }
             return Futures.immediateFuture(mediaItems.mapNotNull { byId[it.mediaId]?.toMediaItem() })
         }

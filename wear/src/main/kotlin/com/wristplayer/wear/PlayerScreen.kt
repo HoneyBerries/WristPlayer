@@ -17,14 +17,23 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.rotary.onRotaryScrollEvent
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.Player
 import androidx.wear.compose.foundation.requestFocusOnHierarchyActive
 import androidx.wear.compose.material3.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun PlayerScreen(player: Player?, openOptions: () -> Unit) {
@@ -33,7 +42,10 @@ fun PlayerScreen(player: Player?, openOptions: () -> Unit) {
     val songs by Library.songs.collectAsState()
     val saved by Saved.data(context).collectAsState()
     val song = songs?.find { it.id == now.id }
-    val volume = remember { Volume(context) }
+    val skipped by PlaybackService.skipped.collectAsState()
+    val volume = rememberVolume()
+    // At the largest fonts on a small watch the title would run into the clock.
+    val noClock = LocalDensity.current.fontScale > 1.15f && LocalConfiguration.current.screenHeightDp < 210
     var turned by remember { mutableFloatStateOf(0f) }
     var showVolume by remember { mutableStateOf(false) }
     LaunchedEffect(volume.changes) {
@@ -42,7 +54,7 @@ fun PlayerScreen(player: Player?, openOptions: () -> Unit) {
     // A State, because the ring keeps the first progress lambda it is given.
     val ring by rememberUpdatedState(if (showVolume) volume.level else now.progress)
 
-    ScreenScaffold {
+    ScreenScaffold(timeText = if (noClock) ({}) else null) {
         Box(
             Modifier.fillMaxSize()
                 // The crown changes the volume here.
@@ -72,13 +84,15 @@ fun PlayerScreen(player: Player?, openOptions: () -> Unit) {
                 Arrangement.spacedBy(4.dp, Alignment.CenterVertically), Alignment.CenterHorizontally
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(now.title.ifEmpty { "Nothing playing" }, Modifier.padding(horizontal = 34.dp).basicMarquee(),
+                    Text(now.title.ifEmpty { "Nothing playing" },
+                        Modifier.padding(horizontal = 34.dp).basicMarquee(iterations = Int.MAX_VALUE),
                         style = MaterialTheme.typography.titleMedium, maxLines = 1)
                     Text(
                         when {
                             showVolume -> "Volume ${(volume.level * 100).toInt()}%"
                             now.needsEarbuds -> "Connect earbuds"
                             now.failed -> "Can't play this file"
+                            skipped != null -> "Skipped $skipped: can't play this file"
                             else -> now.artist
                         },
                         Modifier.padding(horizontal = 18.dp).basicMarquee(iterations = Int.MAX_VALUE),
@@ -99,7 +113,7 @@ fun PlayerScreen(player: Player?, openOptions: () -> Unit) {
                     }
                     IconButton(onClick = { player?.seekToNext() }, modifier = Modifier.size(48.dp)) { Icon(painterResource(R.drawable.ic_next), "Next") }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     val liked = now.id in saved.favourites
                     IconButton(onClick = { now.id?.let { Saved.toggleFavourite(context, it) } }, modifier = Modifier.size(44.dp)) {
                         Icon(
@@ -107,6 +121,17 @@ fun PlayerScreen(player: Player?, openOptions: () -> Unit) {
                             if (liked) "Remove from favourites" else "Add to favourites",
                             tint = if (liked) Sunset.Pink else Color.White
                         )
+                    }
+                    // Always this wide, so the buttons don't move when repeat changes.
+                    Box(Modifier.width(16.dp), contentAlignment = Alignment.Center) {
+                        if (now.repeat != Player.REPEAT_MODE_OFF) {
+                            val one = now.repeat == Player.REPEAT_MODE_ONE
+                            Icon(
+                                painterResource(if (one) R.drawable.ic_repeat_one else R.drawable.ic_repeat),
+                                if (one) "Repeating this song" else "Repeating all songs",
+                                Modifier.size(16.dp), tint = Sunset.Coral
+                            )
+                        }
                     }
                     IconButton(onClick = openOptions, modifier = Modifier.size(44.dp)) {
                         Icon(painterResource(R.drawable.ic_more), "More")
@@ -129,7 +154,7 @@ private fun Backdrop(title: String, song: Song?) {
 fun OptionsScreen(player: Player?) {
     val context = LocalContext.current
     val now = rememberPlayback(player)
-    val volume = remember { Volume(context) }
+    val volume = rememberVolume()
     val sleepAt by PlaybackService.sleepAt.collectAsState()
     var minutesLeft by remember { mutableIntStateOf(0) }
     LaunchedEffect(sleepAt) {
@@ -182,27 +207,50 @@ private fun Option(title: String, value: String, icon: Int, tint: Color, onClick
     secondaryLabel = { Text(value) }
 ) { Text(title) }
 
-/** The music volume, as a State. */
+/** The music volume, kept up to date while on screen. */
+@Composable
+private fun rememberVolume(): Volume {
+    val context = LocalContext.current
+    val volume = remember { Volume(context) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(volume, lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { volume.sync() } }
+    return volume
+}
+
+/** The music volume, as a State. Talking to the system can block, so [sync] does it in the background. */
 private class Volume(context: Context) {
     private val audio = context.getSystemService(AudioManager::class.java)
-    var level by mutableFloatStateOf(read())
-        private set
+    private val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+    private var index by mutableIntStateOf(audio.getStreamVolume(AudioManager.STREAM_MUSIC))
+    val level: Float get() = index / max.toFloat()
     /** Goes up on every change, even if the volume was already at its limit. */
     var changes by mutableIntStateOf(0)
         private set
+    /** The newest volume asked for and not yet set, so fast turns don't queue up. */
+    private var wanted: Int? = null
+    private val turned = Channel<Unit>(Channel.CONFLATED)
 
     fun change(steps: Int) {
-        repeat(kotlin.math.abs(steps)) {
-            audio.adjustStreamVolume(
-                AudioManager.STREAM_MUSIC, if (steps > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER, 0
-            )
-        }
-        level = read()
+        index = (index + steps).coerceIn(0, max)
+        wanted = index
         changes++
+        turned.trySend(Unit)
     }
 
-    private fun read() =
-        audio.getStreamVolume(AudioManager.STREAM_MUSIC) / audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).toFloat()
+    /** Sets what was asked for, and once a second picks up changes made elsewhere (earbud buttons). */
+    suspend fun sync() {
+        while (true) {
+            val set = wanted.also { wanted = null }
+            val asked = changes
+            val actual = withContext(Dispatchers.IO) {
+                if (set != null) runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, set, 0) }
+                audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            }
+            // Turned again meanwhile: what was just read is already out of date.
+            if (changes == asked) index = actual
+            withTimeoutOrNull(1000) { turned.receive() }
+        }
+    }
 }
 
 private fun openEarbudsPicker(context: Context) {

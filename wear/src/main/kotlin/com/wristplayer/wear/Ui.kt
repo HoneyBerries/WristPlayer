@@ -124,7 +124,7 @@ private fun GroupsScreen(kind: Kind, open: (String) -> Unit) {
                 val by = list[0].albumArtist.ifEmpty { list[0].artist }
                 val count = songCount(list.size)
                 if (key.isEmpty()) Group(key, "No album", count)
-                else Group(key, list[0].album, if (by.isEmpty()) count else "$by · $count")
+                else Group(key, list[0].album, if (by.isEmpty()) count else "$count · $by") // the count first: it must not be cut off
             }
             else -> all.groupBy { it.artist }.map { (name, list) ->
                 Group(name, name.ifEmpty { "Unknown artist" }, songCount(list.size))
@@ -133,13 +133,15 @@ private fun GroupsScreen(kind: Kind, open: (String) -> Unit) {
     }
     ListScreen {
         item { ListHeader { Text(kind.title, color = Sunset.Amber) } }
-        if (groups.isEmpty()) item { Hint("Make playlists in the phone app and they'll show up here.") }
+        if (groups.isEmpty()) item {
+            Hint(if (kind == Kind.PLAYLISTS) "Make playlists in the phone app and they'll show up here." else "No songs yet")
+        }
         items(groups, key = { it.id }) { (id, name, detail) ->
             FilledTonalButton(
                 onClick = { open(id) }, modifier = Modifier.fillMaxWidth(),
                 icon = { Cover(name, null, 32.dp) },
                 secondaryLabel = { Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            ) { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            ) { Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis) }
         }
     }
 }

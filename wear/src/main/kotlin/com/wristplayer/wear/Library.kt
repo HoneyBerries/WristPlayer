@@ -69,9 +69,14 @@ object Library {
             val byKey = files.associateBy { "v3|${it.name}|${it.length()}|${it.lastModified()}" }
             val edit = tags.edit()
             (tags.all.keys - byKey.keys).forEach(edit::remove)
+            var newlyRead = 0
             val found = byKey.map { (key, file) ->
                 val art = File(artDir(context), hash(key) + ".jpg")
-                val json = tags.getString(key, null) ?: readTags(file, art).also { edit.putString(key, it) }
+                val json = tags.getString(key, null) ?: readTags(file, art).also {
+                    edit.putString(key, it)
+                    // Save as we go, so being killed partway doesn't mean starting over.
+                    if (++newlyRead % 25 == 0) edit.apply()
+                }
                 val tag = JSONObject(json)
                 Song(
                     file, tag.getString("title"), tag.getString("artist"), tag.getString("album"),
