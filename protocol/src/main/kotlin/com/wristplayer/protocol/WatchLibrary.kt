@@ -34,7 +34,6 @@ data class Playlist(val id: String, val name: String, val songs: List<String>) {
 data class WatchLibrary(
     val songs: List<WatchSong>, val playlists: List<Playlist>, val freeBytes: Long, val totalBytes: Long,
 ) {
-    /** Compressed, because a message may only be about 100 KB. */
     fun encode(): ByteArray {
         val json = JSONObject()
             .put("free", freeBytes).put("total", totalBytes)
@@ -42,14 +41,12 @@ data class WatchLibrary(
             .put("songs", JSONArray(songs.map {
                 JSONArray(listOf(it.id, it.title, it.artist, it.album, it.durationMs, it.size))
             }))
-        val out = ByteArrayOutputStream()
-        GZIPOutputStream(out).use { it.write(json.toString().toByteArray()) }
-        return out.toByteArray()
+        return pack(json.toString())
     }
 
     companion object {
         fun decode(bytes: ByteArray): WatchLibrary {
-            val json = JSONObject(GZIPInputStream(bytes.inputStream()).use { it.readBytes().decodeToString() })
+            val json = JSONObject(unpack(bytes))
             return WatchLibrary(
                 songs = json.getJSONArray("songs").let { all ->
                     List(all.length()) { i ->
@@ -66,5 +63,14 @@ data class WatchLibrary(
         }
     }
 }
+
+/** Request and answer data is compressed text, because a message may only be about 100 KB. */
+fun pack(text: String): ByteArray {
+    val out = ByteArrayOutputStream()
+    GZIPOutputStream(out).use { it.write(text.toByteArray()) }
+    return out.toByteArray()
+}
+
+fun unpack(bytes: ByteArray): String = GZIPInputStream(bytes.inputStream()).use { it.readBytes().decodeToString() }
 
 fun JSONArray.strings(): List<String> = List(length()) { getString(it) }

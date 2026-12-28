@@ -82,4 +82,4 @@ fun receiveSong(
 const val PART_SUFFIX = ".part"
 
 /** Always leave the watch some room to breathe. */
-private const val SPARE_BYTES = 100L * 1024 * 1024
+const val SPARE_BYTES = 100L * 1024 * 1024

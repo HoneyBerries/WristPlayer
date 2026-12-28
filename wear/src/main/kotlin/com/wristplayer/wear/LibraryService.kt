@@ -6,6 +6,7 @@ import com.google.android.gms.wearable.WearableListenerService
 import com.wristplayer.protocol.LibraryRequest
 import com.wristplayer.protocol.Playlist
 import com.wristplayer.protocol.strings
+import com.wristplayer.protocol.unpack
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
@@ -15,8 +16,8 @@ class LibraryService : WearableListenerService() {
 
     // Runs on a background thread, so it may block.
     override fun onRequest(nodeId: String, path: String, data: ByteArray): Task<ByteArray>? {
-        val text = data.decodeToString()
         return try {
+            val text = unpack(data)
             runBlocking {
                 val context = applicationContext
                 when (path) {

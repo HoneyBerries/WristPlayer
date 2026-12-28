@@ -5,6 +5,7 @@ import com.google.android.gms.wearable.Wearable
 import com.wristplayer.protocol.LibraryRequest
 import com.wristplayer.protocol.Playlist
 import com.wristplayer.protocol.WatchLibrary
+import com.wristplayer.protocol.pack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -66,7 +67,7 @@ object WatchRepo {
         _state.update { it.copy(busy = true) }
         try {
             val answer = withTimeout(30_000) {
-                Wearable.getMessageClient(context).sendRequest(node.id, path, data.toByteArray()).await()
+                Wearable.getMessageClient(context).sendRequest(node.id, path, pack(data)).await()
             }
             val library = WatchLibrary.decode(answer)
             _state.update { it.copy(library = library, problem = null) }
