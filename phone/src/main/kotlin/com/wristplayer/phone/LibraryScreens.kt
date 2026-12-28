@@ -54,8 +54,13 @@ fun SongsScreen(watch: WatchState) {
                 else Icon(painterResource(R.drawable.ic_refresh), "Refresh")
             }
         }
-        if (selected.isNotEmpty()) {
-            Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Always there, so that the list doesn't jump under the finger at the first tick.
+        if (library.songs.isNotEmpty()) Row(
+            Modifier.padding(start = 16.dp, end = 4.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (selected.isEmpty()) {
+                Text("Tick songs to delete them", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
                 val notShown = if (hidden > 0) " ($hidden not shown)" else ""
                 Text("${selected.size} selected$notShown", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 TextButton(onClick = { picked = emptyList() }) { Text("Cancel") }
