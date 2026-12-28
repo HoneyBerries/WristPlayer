@@ -3,11 +3,24 @@
 Plays music stored on a Wear OS watch straight to Bluetooth earbuds, with no phone needed.
 A small phone app sends the songs over.
 
+On the watch:
+
+- Browse by songs, favourites, playlists, artists or albums (albums play in track order)
+- Shuffle, repeat one song or all, volume with the crown, and a sleep timer
+- Picks up where you left off
+- Hold a song to delete it
+
+Playlists are made in the phone app and show up on the watch.
+
 - `wear/` – watch app: song library, player, receives songs
 - `phone/` – phone app: pick or share songs, sends them to the watch
 - `protocol/` – the transfer format both sides use, with unit tests
 
 ## Install
+
+**Put each APK on the right device.** `wrist-player-PHONE.apk` goes on the phone,
+`wrist-player-WATCH.apk` goes on the watch. If the watch APK ended up on a phone, uninstall it
+first: both share one app ID, so it is in the way of the phone app.
 
 Both apps must come from the same build: they only talk to each other if their signatures match.
 

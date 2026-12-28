@@ -12,6 +12,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ShuffleOrder.DefaultShuffleOrder
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.ui.WearUnsuitableOutputPlaybackSuppressionResolverListener
@@ -23,9 +24,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import org.json.JSONArray
+import kotlin.random.Random
 
 /** Plays music with the screen off and the app closed. */
 @OptIn(UnstableApi::class)
@@ -38,6 +41,8 @@ class PlaybackService : MediaSessionService() {
     private val scope = MainScope()
     private var session: MediaSession? = null
     private lateinit var player: ExoPlayer
+    /** Goes up when playback resumes, to restart the sleep timer's wait. */
+    private val resumes = MutableStateFlow(0)
 
     override fun onCreate() {
         super.onCreate()
@@ -74,7 +79,7 @@ class PlaybackService : MediaSessionService() {
             while (true) { delay(15_000); if (player.isPlaying) savePosition() }
         }
         scope.launch {
-            sleepAt.collectLatest { at ->
+            combine(sleepAt, resumes) { at, _ -> at }.collectLatest { at ->
                 if (at == null) return@collectLatest
                 delay(at - System.currentTimeMillis())
                 player.pause()
@@ -123,14 +128,44 @@ class PlaybackService : MediaSessionService() {
         player.repeatMode = prefs.getInt("repeat", Player.REPEAT_MODE_OFF)
         if (queue.isNotEmpty()) {
             player.setMediaItems(queue.map(Song::toMediaItem), maxOf(current, 0), position)
+            if (player.shuffleModeEnabled) shuffleFromCurrent()
             player.prepare()
         }
+    }
+
+    /** A new shuffle order with the current song first, so that all the others still follow. */
+    private fun shuffleFromCurrent() {
+        if (player.mediaItemCount == 0) return
+        val current = player.currentMediaItemIndex
+        val rest = (0 until player.mediaItemCount).filter { it != current }.shuffled()
+        player.setShuffleOrder(DefaultShuffleOrder((listOf(current) + rest).toIntArray(), Random.nextLong()))
+    }
+
+    /** delay() stands still while the watch sleeps, so go by the clock when playback resumes. */
+    private fun checkSleepTimer() {
+        val at = sleepAt.value ?: return
+        // Ran out while paused: the user just pressed play, so let the music carry on.
+        if (System.currentTimeMillis() >= at) sleepAt.value = null else resumes.value++
     }
 
     private inner class KeepGoing : Player.Listener {
         private var errorsInARow = 0
 
-        override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) errorsInARow = 0 }
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying && !player.currentTracks.cantPlayAudio) errorsInARow = 0
+        }
+
+        override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+            if (shuffleModeEnabled) shuffleFromCurrent()
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (playWhenReady) checkSleepTimer()
+        }
+
+        override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+            if (playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE) checkSleepTimer()
+        }
 
         override fun onEvents(p: Player, events: Player.Events) {
             if (events.containsAny(
@@ -138,14 +173,21 @@ class PlaybackService : MediaSessionService() {
                 )
             ) saveQueue()
             if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED)) savePosition()
+            // Also checked on ready and on play, in case the same unplayable song comes round again.
+            if (events.containsAny(
+                    Player.EVENT_TRACKS_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED
+                ) && p.currentTracks.cantPlayAudio && !skipOn()
+            ) p.pause()
         }
 
+        override fun onPlayerError(error: PlaybackException) { skipOn() }
+
         /** One broken file shouldn't end the music, but don't spin through a whole broken library. */
-        override fun onPlayerError(error: PlaybackException) {
-            if (++errorsInARow <= 5 && player.hasNextMediaItem() && player.repeatMode != Player.REPEAT_MODE_ONE) {
-                player.seekToNextMediaItem()
-                player.prepare()
-            }
+        private fun skipOn(): Boolean {
+            if (++errorsInARow > 5 || !player.hasNextMediaItem() || player.repeatMode == Player.REPEAT_MODE_ONE) return false
+            player.seekToNextMediaItem()
+            player.prepare()
+            return true
         }
     }
 

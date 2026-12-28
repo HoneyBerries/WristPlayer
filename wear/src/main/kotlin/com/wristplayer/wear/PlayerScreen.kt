@@ -66,11 +66,13 @@ fun PlayerScreen(player: Player?, openOptions: () -> Unit) {
                 )
             )
             Column(
-                Modifier.fillMaxSize().padding(horizontal = 22.dp),
-                Arrangement.spacedBy(6.dp, Alignment.CenterVertically), Alignment.CenterHorizontally
+                // Sized for a 192 dp round watch: the buttons stay inside the ring, and the text,
+                // nearer the narrow top, scrolls when it doesn't fit (long titles, big fonts).
+                Modifier.fillMaxSize().padding(horizontal = 14.dp),
+                Arrangement.spacedBy(4.dp, Alignment.CenterVertically), Alignment.CenterHorizontally
             ) {
-                Column(Modifier.padding(horizontal = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(now.title.ifEmpty { "Nothing playing" }, Modifier.basicMarquee(),
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(now.title.ifEmpty { "Nothing playing" }, Modifier.padding(horizontal = 34.dp).basicMarquee(),
                         style = MaterialTheme.typography.titleMedium, maxLines = 1)
                     Text(
                         when {
@@ -79,34 +81,34 @@ fun PlayerScreen(player: Player?, openOptions: () -> Unit) {
                             now.failed -> "Can't play this file"
                             else -> now.artist
                         },
-                        style = MaterialTheme.typography.bodySmall, color = Sunset.Amber,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                        Modifier.padding(horizontal = 18.dp).basicMarquee(iterations = Int.MAX_VALUE),
+                        style = MaterialTheme.typography.bodySmall, color = Sunset.Amber, maxLines = 1
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { player?.seekToPrevious() }) { Icon(painterResource(R.drawable.ic_previous), "Previous") }
+                    IconButton(onClick = { player?.seekToPrevious() }, modifier = Modifier.size(48.dp)) { Icon(painterResource(R.drawable.ic_previous), "Previous") }
                     IconButton(
                         onClick = { player?.playOrPause(now.playing) },
-                        modifier = Modifier.size(60.dp).background(Sunset.glow, CircleShape),
+                        modifier = Modifier.size(56.dp).background(Sunset.glow, CircleShape),
                         colors = IconButtonDefaults.iconButtonColors(contentColor = Color(0xFF2B0700))
                     ) {
                         Icon(
                             painterResource(if (now.playing) R.drawable.ic_pause else R.drawable.ic_play),
-                            if (now.playing) "Pause" else "Play", Modifier.size(32.dp)
+                            if (now.playing) "Pause" else "Play", Modifier.size(30.dp)
                         )
                     }
-                    IconButton(onClick = { player?.seekToNext() }) { Icon(painterResource(R.drawable.ic_next), "Next") }
+                    IconButton(onClick = { player?.seekToNext() }, modifier = Modifier.size(48.dp)) { Icon(painterResource(R.drawable.ic_next), "Next") }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val liked = now.id in saved.favourites
-                    IconButton(onClick = { now.id?.let { Saved.toggleFavourite(context, it) } }, modifier = Modifier.size(40.dp)) {
+                    IconButton(onClick = { now.id?.let { Saved.toggleFavourite(context, it) } }, modifier = Modifier.size(44.dp)) {
                         Icon(
                             painterResource(if (liked) R.drawable.ic_heart else R.drawable.ic_heart_outline),
                             if (liked) "Remove from favourites" else "Add to favourites",
                             tint = if (liked) Sunset.Pink else Color.White
                         )
                     }
-                    IconButton(onClick = openOptions, modifier = Modifier.size(40.dp)) {
+                    IconButton(onClick = openOptions, modifier = Modifier.size(44.dp)) {
                         Icon(painterResource(R.drawable.ic_more), "More")
                     }
                 }

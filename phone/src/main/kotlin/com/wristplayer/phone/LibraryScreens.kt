@@ -64,7 +64,9 @@ fun SongsScreen(watch: WatchState) {
         confirmButton = {
             TextButton(onClick = {
                 confirm = false
-                scope.launch { if (WatchRepo.deleteSongs(context, selected)) picked = emptyList() }
+                // Started outside the launch, so it happens even if this screen goes away.
+                val deleted = WatchRepo.deleteSongs(context, selected)
+                scope.launch { if (deleted.await()) picked = emptyList() }
             }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
         },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } }
@@ -101,7 +103,9 @@ fun PlaylistsScreen(watch: WatchState, edit: (String) -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PlaylistEditor(library: WatchLibrary?, id: String?, snackbar: SnackbarHostState, close: () -> Unit) {
+fun PlaylistEditor(
+    library: WatchLibrary?, id: String?, snackbar: SnackbarHostState, onUnsaved: (Boolean) -> Unit, close: () -> Unit,
+) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val watch by WatchRepo.state.collectAsState()
@@ -112,6 +116,8 @@ fun PlaylistEditor(library: WatchLibrary?, id: String?, snackbar: SnackbarHostSt
     var confirm by remember { mutableStateOf(false) }
     val newId = rememberSaveable { id ?: UUID.randomUUID().toString() }
     val canSave = name.isNotBlank() && chosen.isNotEmpty() && !watch.busy
+    val unsaved = name != old?.name.orEmpty() || chosen != old?.songs.orEmpty()
+    SideEffect { onUnsaved(unsaved) }
 
     BackHandler(onBack = close)
     Scaffold(
@@ -123,7 +129,8 @@ fun PlaylistEditor(library: WatchLibrary?, id: String?, snackbar: SnackbarHostSt
                 actions = {
                     if (id != null) IconButton(onClick = { confirm = true }, enabled = !watch.busy) { Icon(painterResource(R.drawable.ic_delete), "Delete playlist") }
                     Button(enabled = canSave, onClick = {
-                        scope.launch { if (WatchRepo.savePlaylist(context, Playlist(newId, name.trim(), chosen))) close() }
+                        val saved = WatchRepo.savePlaylist(context, Playlist(newId, name.trim(), chosen))
+                        scope.launch { if (saved.await()) close() }
                     }) { Text("Save") }
                     Spacer(Modifier.width(8.dp))
                 }
@@ -148,7 +155,8 @@ fun PlaylistEditor(library: WatchLibrary?, id: String?, snackbar: SnackbarHostSt
         confirmButton = {
             TextButton(onClick = {
                 confirm = false
-                scope.launch { if (WatchRepo.deletePlaylist(context, newId)) close() }
+                val deleted = WatchRepo.deletePlaylist(context, newId)
+                scope.launch { if (deleted.await()) close() }
             }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
         },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } }

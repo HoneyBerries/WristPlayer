@@ -95,7 +95,11 @@ fun SendScreen(watch: WatchState) {
                         Text("${songCount(active)} to go", Modifier.weight(1f), fontWeight = FontWeight.Medium)
                         OutlinedButton(onClick = { SendService.stop(context) }) { Text("Stop") }
                     }
-                    if (transfers.size > active) TextButton(onClick = SendService::clearFinished) { Text("Clear finished") }
+                }
+                if (transfers.size > active) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (transfers.any { it.stage == Stage.FAILED })
+                        TextButton(onClick = { SendService.retryAll(context) }) { Text("Retry all failed") }
+                    TextButton(onClick = SendService::clearFinished) { Text("Clear finished") }
                 }
                 if (transfers.isEmpty()) Text(
                     "Pick music files on this phone and they'll be copied to your watch. " +
@@ -117,7 +121,7 @@ private fun TransferRow(t: Transfer) {
         headlineContent = { Text(t.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = {
             when (t.stage) {
-                Stage.WAITING -> Text("Waiting")
+                Stage.WAITING -> Text(t.problem.ifEmpty { "Waiting" })
                 Stage.SENDING -> LinearProgressIndicator(
                     progress = { t.progress }, Modifier.fillMaxWidth().padding(top = 8.dp), color = MaterialTheme.colorScheme.secondary
                 )

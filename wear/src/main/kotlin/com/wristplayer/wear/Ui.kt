@@ -20,7 +20,6 @@ import androidx.wear.compose.material3.*
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
-import kotlinx.coroutines.launch
 
 /** The ways to browse; [open] narrows a kind down to one artist, album or playlist. */
 private enum class Kind(val title: String, val icon: Int) {
@@ -41,15 +40,16 @@ fun WristPlayerApp(player: Player?) = SunsetTheme {
         val openPlayer = { nav.navigate("player") { launchSingleTop = true } }
         SwipeDismissableNavHost(nav, startDestination = "home") {
             composable("home") {
-                HomeScreen(current, openPlayer) { nav.navigate(if (it == Kind.SONGS || it == Kind.FAVOURITES) "songs/$it/-" else "groups/$it") }
+                HomeScreen(current, openPlayer) { nav.navigate(if (it == Kind.SONGS || it == Kind.FAVOURITES) "songs/$it/=" else "groups/$it") }
             }
             composable("groups/{kind}") { entry ->
                 val kind = Kind.valueOf(entry.arguments!!.getString("kind")!!)
-                GroupsScreen(kind) { nav.navigate("songs/$kind/${Uri.encode(it)}") }
+                // The "=" keeps the last part of the path from being empty (unknown artist, no album).
+                GroupsScreen(kind) { nav.navigate("songs/$kind/=${Uri.encode(it)}") }
             }
             composable("songs/{kind}/{group}") { entry ->
                 val args = entry.arguments!!
-                SongsScreen(current, Kind.valueOf(args.getString("kind")!!), args.getString("group")!!, openPlayer)
+                SongsScreen(current, Kind.valueOf(args.getString("kind")!!), args.getString("group")!!.removePrefix("="), openPlayer)
             }
             composable("player") { PlayerScreen(current) { nav.navigate("options") } }
             composable("options") { OptionsScreen(current) }
@@ -89,7 +89,7 @@ private fun HomeScreen(player: Player?, openPlayer: () -> Unit, open: (Kind) -> 
             }
             item {
                 Button(
-                    onClick = { player?.run { playSongs(all, all.indices.random(), shuffle = true); openPlayer() } },
+                    onClick = { player?.run { playSongs(all); openPlayer() } },
                     modifier = Modifier.fillMaxWidth().background(Sunset.glow, ButtonDefaults.shape),
                     colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
                     icon = { Icon(painterResource(R.drawable.ic_shuffle), null) }
@@ -105,28 +105,40 @@ private fun HomeScreen(player: Player?, openPlayer: () -> Unit, open: (Kind) -> 
     }
 }
 
+private data class Group(val id: String, val name: String, val detail: String)
+
+/** The order songs have on the record; files without a disc number count as disc 1. */
+private val albumOrder = compareBy<Song>({ maxOf(it.disc, 1) }, { it.track })
+    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.title }
+
 /** Artists, albums or playlists. */
 @Composable
 private fun GroupsScreen(kind: Kind, open: (String) -> Unit) {
     val songs by Library.songs.collectAsState()
     val saved by Saved.data(LocalContext.current).collectAsState()
-    // ID to open, name, number of songs
     val groups = remember(songs, saved) {
         val all = songs.orEmpty()
         when (kind) {
-            Kind.PLAYLISTS -> saved.playlists.map { Triple(it.id, it.name, it.songs.size) }
-            Kind.ALBUMS -> all.groupBy { it.album }.map { (name, list) -> Triple(name, name.ifEmpty { "No album" }, list.size) }
-            else -> all.groupBy { it.artist }.map { (name, list) -> Triple(name, name.ifEmpty { "Unknown artist" }, list.size) }
-        }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.second })
+            Kind.PLAYLISTS -> saved.playlists.map { Group(it.id, it.name, songCount(it.songs.size)) }
+            Kind.ALBUMS -> all.groupBy { it.albumKey }.map { (key, list) ->
+                val by = list[0].albumArtist.ifEmpty { list[0].artist }
+                val count = songCount(list.size)
+                if (key.isEmpty()) Group(key, "No album", count)
+                else Group(key, list[0].album, if (by.isEmpty()) count else "$by · $count")
+            }
+            else -> all.groupBy { it.artist }.map { (name, list) ->
+                Group(name, name.ifEmpty { "Unknown artist" }, songCount(list.size))
+            }
+        }.sortedWith(compareBy<Group, String>(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.detail })
     }
     ListScreen {
         item { ListHeader { Text(kind.title, color = Sunset.Amber) } }
         if (groups.isEmpty()) item { Hint("Make playlists in the phone app and they'll show up here.") }
-        items(groups, key = { it.first }) { (id, name, count) ->
+        items(groups, key = { it.id }) { (id, name, detail) ->
             FilledTonalButton(
                 onClick = { open(id) }, modifier = Modifier.fillMaxWidth(),
                 icon = { Cover(name, null, 32.dp) },
-                secondaryLabel = { Text(songCount(count)) }
+                secondaryLabel = { Text(detail, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             ) { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
     }
@@ -135,7 +147,6 @@ private fun GroupsScreen(kind: Kind, open: (String) -> Unit) {
 @Composable
 private fun SongsScreen(player: Player?, kind: Kind, group: String, openPlayer: () -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val library by Library.songs.collectAsState()
     val saved by Saved.data(context).collectAsState()
     val now = rememberPlayback(player)
@@ -148,7 +159,8 @@ private fun SongsScreen(player: Player?, kind: Kind, group: String, openPlayer: 
             Kind.SONGS -> all
             Kind.FAVOURITES -> all.filter { it.id in saved.favourites }
             Kind.ARTISTS -> all.filter { it.artist == group }
-            Kind.ALBUMS -> all.filter { it.album == group }
+            Kind.ALBUMS -> all.filter { it.albumKey == group }
+                .let { if (group.isEmpty()) it else it.sortedWith(albumOrder) }
             Kind.PLAYLISTS -> all.associateBy { it.id }.let { byId -> playlist?.songs.orEmpty().mapNotNull(byId::get) }
         }
     }
@@ -156,21 +168,21 @@ private fun SongsScreen(player: Player?, kind: Kind, group: String, openPlayer: 
         Kind.SONGS, Kind.FAVOURITES -> kind.title
         Kind.PLAYLISTS -> playlist?.name.orEmpty()
         Kind.ARTISTS -> group.ifEmpty { "Unknown artist" }
-        Kind.ALBUMS -> group.ifEmpty { "No album" }
+        Kind.ALBUMS -> group.substringAfter('\n').ifEmpty { "No album" }
     }
-    fun play(start: Int, shuffle: Boolean) { player?.run { playSongs(songs, start, shuffle); openPlayer() } }
+    fun play(start: Int?) { player?.run { playSongs(songs, start); openPlayer() } }
 
     ListScreen {
         item { ListHeader { Text(title, color = Sunset.Amber, maxLines = 1, overflow = TextOverflow.Ellipsis) } }
         if (songs.isEmpty()) item {
             Hint(if (kind == Kind.FAVOURITES) "Tap the heart while a song plays to keep it here." else "Nothing here.")
         } else item {
-            Button(onClick = { play(songs.indices.random(), true) }, modifier = Modifier.fillMaxWidth(),
+            Button(onClick = { play(null) }, modifier = Modifier.fillMaxWidth(),
                 icon = { Icon(painterResource(R.drawable.ic_shuffle), null) }) { Text("Shuffle") }
         }
         items(songs, key = { it.id }) { song ->
             FilledTonalButton(
-                onClick = { play(songs.indexOf(song), false) },
+                onClick = { play(songs.indexOf(song)) },
                 onLongClick = { toDelete = song }, onLongClickLabel = "Delete",
                 modifier = Modifier.fillMaxWidth(),
                 icon = { Cover(song.title, song.art, 32.dp) },
@@ -197,7 +209,7 @@ private fun SongsScreen(player: Player?, kind: Kind, group: String, openPlayer: 
         text = { Text(shown?.title.orEmpty(), textAlign = TextAlign.Center) },
         confirmButton = {
             AlertDialogDefaults.ConfirmButton(onClick = {
-                toDelete?.let { scope.launch { Library.delete(context.applicationContext, setOf(it.id)) } }
+                toDelete?.let { Library.deleteInBackground(context.applicationContext, setOf(it.id)) }
                 toDelete = null
             })
         },

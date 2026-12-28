@@ -57,4 +57,77 @@ class SongTransferTest {
 
     @Test fun refusesWhenFull() =
         assertEquals(Reply.NO_SPACE, receiveSong(SongHeader("a.mp3", 100), ByteArray(100).inputStream(), tmp.root, 1000))
+
+    private fun receive(name: String, text: String) = assertEquals(
+        Reply.SAVED, receiveSong(SongHeader(name, text.length.toLong()), text.byteInputStream(), tmp.root, lots)
+    )
+
+    private fun files() = tmp.root.listFiles()!!.associate { it.name to it.readText() }
+
+    @Test fun differentSongWithTheSameNameIsKeptToo() {
+        receive("a.mp3", "one")
+        receive("a.mp3", "second")
+        receive("a.mp3", "the third")
+        assertEquals(mapOf("a.mp3" to "one", "a (2).mp3" to "second", "a (3).mp3" to "the third"), files())
+    }
+
+    @Test fun sendingAgainReusesTheSameSlot() {
+        receive("a.mp3", "one")
+        receive("a.mp3", "second")
+        receive("a.mp3", "second")
+        receive("a.mp3", "one")
+        assertEquals(mapOf("a.mp3" to "one", "a (2).mp3" to "second"), files())
+        File(tmp.root, "a.mp3").delete()
+        receive("a.mp3", "second")
+        assertEquals(mapOf("a (2).mp3" to "second"), files())
+    }
+
+    @Test fun numbersNamesWithoutAnExtension() {
+        receive("Mr. Brightside", "one")
+        receive("Mr. Brightside", "second")
+        assertEquals(setOf("Mr. Brightside", "Mr. Brightside (2)"), files().keys)
+    }
+
+    @Test fun knowsWhatIsAlreadyOnTheWatch() {
+        val there = listOf("a.mp3" to 3L, "a (2).mp3" to 6L, "b (x).mp3" to 9L)
+        assertTrue(isOnWatch("a.mp3", 3, there))
+        assertTrue(isOnWatch("a.mp3", 6, there))
+        assertFalse(isOnWatch("a.mp3", 9, there))
+        assertFalse(isOnWatch("b.mp3", 9, there))
+        assertFalse(isOnWatch("a.m4a", 3, there))
+        assertTrue(isOnWatch("a (2).mp3", 6, there))
+    }
+
+    @Test fun longNamesStayApart() {
+        val start = "x".repeat(80)
+        val one = SongHeader.safeName("$start one.mp3")
+        assertNotEquals(one, SongHeader.safeName("$start two.mp3"))
+        assertEquals(one, SongHeader.safeName("$start one.mp3"))
+        assertTrue(one, one.endsWith(".mp3") && one.length <= 64)
+    }
+
+    @Test fun makingANameSafeTwiceChangesNothing() {
+        val names = listOf(
+            ". . a", "a . .", "a .mp3", "x..mp3", " .mp3", "Mr. Brightside", "Mr. " + "y".repeat(90),
+            "z".repeat(59) + ". tail", "a".repeat(50) + "\uD83C\uDFB5".repeat(30) + ".flac", "é".repeat(500),
+        )
+        for (name in names) {
+            val once = SongHeader.safeName(name)
+            assertEquals(name, once, SongHeader.safeName(once))
+        }
+    }
+
+    @Test fun onlyShortPlainEndingsAreExtensions() {
+        val long = "Mr. Brightside " + "and more ".repeat(10)
+        assertFalse(SongHeader.safeName(long).contains(". Brightside~"))
+        assertTrue(SongHeader.safeName(long).startsWith("Mr. Brightside"))
+        assertEquals("Mr. Brightside", SongHeader.safeName("Mr. Brightside"))
+    }
+
+    @Test fun aFullWatchStillTakesTheWholeSong() {
+        val input = ByteArray(200_000).inputStream()
+        assertEquals(Reply.NO_SPACE, receiveSong(SongHeader("a.mp3", 200_000), input, tmp.root, 1000))
+        assertEquals(0, input.available())
+        assertEquals(0, tmp.root.list()!!.size)
+    }
 }

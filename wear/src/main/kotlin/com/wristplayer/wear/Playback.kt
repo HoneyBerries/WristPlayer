@@ -3,6 +3,7 @@ package com.wristplayer.wear
 import androidx.compose.runtime.*
 import androidx.media3.common.C
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import kotlinx.coroutines.delay
 
 data class Playback(
@@ -39,13 +40,23 @@ private fun Player.snapshot() = Playback(
     shuffle = shuffleModeEnabled,
     repeat = repeatMode,
     needsEarbuds = playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_UNSUITABLE_AUDIO_OUTPUT,
-    failed = playerError != null,
+    failed = playerError != null || (currentTracks.cantPlayAudio && !playWhenReady),
     progress = if (duration > 0) (currentPosition.toFloat() / duration).coerceIn(0f, 1f) else 0f,
 )
 
-fun Player.playSongs(songs: List<Song>, start: Int, shuffle: Boolean) {
-    shuffleModeEnabled = shuffle
-    setMediaItems(songs.map(Song::toMediaItem), start, C.TIME_UNSET)
+/** A format the watch can't decode: it would just play as silence, with no error. */
+val Tracks.cantPlayAudio: Boolean
+    get() {
+        val audio = groups.filter { it.type == C.TRACK_TYPE_AUDIO } // none while still loading
+        return audio.isNotEmpty() && audio.none { it.isSupported(/* allowExceedsCapabilities = */ true) }
+    }
+
+/** Plays [songs] in order from [start], or shuffled when it is null. */
+fun Player.playSongs(songs: List<Song>, start: Int? = null) {
+    shuffleModeEnabled = start == null
+    val items = songs.map(Song::toMediaItem)
+    // Without a start index the player begins where the shuffle order does, so every song gets a turn.
+    if (start == null) setMediaItems(items) else setMediaItems(items, start, C.TIME_UNSET)
     prepare()
     play()
 }
@@ -53,7 +64,8 @@ fun Player.playSongs(songs: List<Song>, start: Int, shuffle: Boolean) {
 fun Player.playOrPause(playing: Boolean) {
     if (playing) return pause()
     if (playbackState == Player.STATE_IDLE) prepare()
-    if (playbackState == Player.STATE_ENDED) seekToDefaultPosition(0)
+    if (playbackState == Player.STATE_ENDED && mediaItemCount > 0)
+        seekToDefaultPosition(currentTimeline.getFirstWindowIndex(shuffleModeEnabled))
     // Toggling again reopens the earbuds picker if it was dismissed.
     pause()
     play()

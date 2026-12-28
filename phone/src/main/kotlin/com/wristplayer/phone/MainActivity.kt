@@ -17,13 +17,17 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    /** How many shared songs the screen hasn't reacted to yet. */
+    private var shared by mutableIntStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) sendShared(intent)
-        setContent { SunsetTheme { PhoneApp() } }
+        setContent { SunsetTheme { PhoneApp(shared) { shared = 0 } } }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -42,6 +46,7 @@ class MainActivity : ComponentActivity() {
             else -> emptyList()
         }
         SendService.send(this, uris)
+        shared += uris.size
     }
 }
 
@@ -50,7 +55,7 @@ private enum class Tab(val title: String, val icon: Int) {
 }
 
 @Composable
-private fun PhoneApp() {
+private fun PhoneApp(shared: Int, sharedSeen: () -> Unit) {
     val context = LocalContext.current
     val watch by WatchRepo.state.collectAsState()
     var tab by rememberSaveable { mutableStateOf(Tab.SEND) }
@@ -60,16 +65,36 @@ private fun PhoneApp() {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) { WatchRepo.checkConnection(context.applicationContext); delay(5000) }
+            // Songs may have changed on the watch while we were away.
+            var reload = true
+            while (true) {
+                WatchRepo.checkConnection(context.applicationContext, reload)
+                reload = false
+                delay(5000)
+            }
         }
     }
+    LaunchedEffect(tab) {
+        if (tab != Tab.SEND) WatchRepo.checkConnection(context.applicationContext, reload = true)
+    }
     val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    var unsaved by remember { mutableStateOf(false) }
+    LaunchedEffect(shared) {
+        if (shared == 0) return@LaunchedEffect
+        tab = Tab.SEND
+        if (editing != null && unsaved) {
+            val message = "Added ${songCount(shared)}"
+            scope.launch { snackbar.showSnackbar(message) }
+        } else editing = null
+        sharedSeen()
+    }
     LaunchedEffect(watch.problem) {
         watch.problem?.let { snackbar.showSnackbar(it); WatchRepo.clearProblem() }
     }
 
     editing?.let { id ->
-        PlaylistEditor(watch.library, id.ifEmpty { null }, snackbar) { editing = null }
+        PlaylistEditor(watch.library, id.ifEmpty { null }, snackbar, { unsaved = it }) { editing = null }
         return
     }
     Scaffold(
