@@ -16,6 +16,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -25,41 +27,54 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun WatchBanner(watch: WatchState) {
     val context = LocalContext.current
-    Column(
-        Modifier.padding(16.dp).fillMaxWidth().background(Sunset.banner, RoundedCornerShape(28.dp)).padding(20.dp),
-        Arrangement.spacedBy(6.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    // In landscape there is little height to spare, so everything goes on one line.
+    val short = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() } < 480.dp
+    val title = when (val s = watch.status) {
+        null -> "Looking for your watch…"
+        is WatchStatus.Ready -> s.node.displayName
+        WatchStatus.AppMissing -> "Install the watch app"
+        WatchStatus.NotConnected -> "Watch not connected"
+    }
+    val library = watch.library.takeIf { watch.status != WatchStatus.AppMissing && watch.status != WatchStatus.NotConnected }
+    val detail = when {
+        watch.status == WatchStatus.AppMissing -> "Your watch is connected, but Wrist Player isn't on it yet."
+        watch.status == WatchStatus.NotConnected -> "Turn on Bluetooth and check that your watch is paired with this phone."
+        library != null -> "${songCount(library.songs.size)} · ${Formatter.formatShortFileSize(context, library.freeBytes)} free"
+        watch.status is WatchStatus.Ready -> if (watch.busy) "Reading songs…" else "Connected"
+        else -> null
+    }
+    val heading: @Composable (Modifier) -> Unit = { modifier ->
+        Row(modifier, verticalAlignment = Alignment.CenterVertically) {
             Icon(painterResource(R.drawable.ic_watch), null, tint = Color.White)
             Spacer(Modifier.width(10.dp))
             Text(
-                when (val s = watch.status) {
-                    null -> "Looking for your watch…"
-                    is WatchStatus.Ready -> s.node.displayName
-                    WatchStatus.AppMissing -> "Install the watch app"
-                    WatchStatus.NotConnected -> "Watch not connected"
-                },
-                color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
+                title, color = Color.White, fontWeight = FontWeight.Bold,
+                style = if (short) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )
         }
-        val library = watch.library
-        when {
-            watch.status == WatchStatus.AppMissing ->
-                Text("Your watch is connected, but Wrist Player isn't on it yet.", color = Color.White)
-            watch.status == WatchStatus.NotConnected ->
-                Text("Turn on Bluetooth and check that your watch is paired with this phone.", color = Color.White)
-            library != null -> {
-                val free = Formatter.formatShortFileSize(context, library.freeBytes)
-                Text("${songCount(library.songs.size)} · $free free", color = Color.White)
-                LinearProgressIndicator(
-                    progress = { if (library.totalBytes > 0) 1f - library.freeBytes.toFloat() / library.totalBytes else 0f },
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    color = Color.White, trackColor = Color.White.copy(alpha = 0.3f)
-                )
-            }
-            watch.status is WatchStatus.Ready -> Text(if (watch.busy) "Reading songs…" else "Connected", color = Color.White)
-        }
+    }
+    if (short) Row(
+        Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()
+            .background(Sunset.banner, RoundedCornerShape(20.dp)).padding(horizontal = 20.dp, vertical = 8.dp),
+        Arrangement.spacedBy(16.dp), Alignment.CenterVertically
+    ) {
+        heading(Modifier.widthIn(max = 280.dp))
+        if (detail != null) Text(
+            detail, Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.bodyMedium,
+            maxLines = 2, overflow = TextOverflow.Ellipsis
+        )
+    } else Column(
+        Modifier.padding(16.dp).fillMaxWidth().background(Sunset.banner, RoundedCornerShape(28.dp)).padding(20.dp),
+        Arrangement.spacedBy(6.dp)
+    ) {
+        heading(Modifier)
+        if (detail != null) Text(detail, color = Color.White)
+        if (library != null) LinearProgressIndicator(
+            progress = { if (library.totalBytes > 0) 1f - library.freeBytes.toFloat() / library.totalBytes else 0f },
+            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            color = Color.White, trackColor = Color.White.copy(alpha = 0.3f)
+        )
     }
 }
 
@@ -99,7 +114,15 @@ fun SendScreen(watch: WatchState) {
                 if (transfers.size > active) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (transfers.any { it.stage == Stage.FAILED })
                         TextButton(onClick = { SendService.retryAll(context) }) { Text("Retry all failed") }
-                    TextButton(onClick = SendService::clearFinished) { Text("Clear finished") }
+                    TextButton(onClick = SendService::clearFinished) {
+                        Text(
+                            when {
+                                transfers.any { it.stage == Stage.DONE } -> "Clear finished"
+                                active == 0 -> "Clear list"
+                                else -> "Clear failed"
+                            }
+                        )
+                    }
                 }
                 if (transfers.isEmpty()) Text(
                     "Pick music files on this phone and they'll be copied to your watch. " +

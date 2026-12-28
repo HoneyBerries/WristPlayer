@@ -1,6 +1,7 @@
 package com.wristplayer.phone
 
 import android.content.Context
+import android.os.SystemClock
 import com.google.android.gms.wearable.Wearable
 import com.wristplayer.protocol.LibraryRequest
 import com.wristplayer.protocol.Playlist
@@ -37,6 +38,11 @@ object WatchRepo {
     private val appScope = MainScope()
     /** The latest playlist save or delete, so an editor recreated meanwhile can still learn how it went. */
     private var playlistChange: Pair<String, Deferred<Boolean>>? = null
+    /** When a request last failed, unless one has worked or the connection has changed since. */
+    private var failedAt: Long? = null
+    /** A failure has been shown for this connection, so automatic refreshes stay quiet. */
+    private var reported = false
+    private const val RETRY_MS = 60_000L
 
     /** [reload] also re-reads the watch's library when it was already connected. */
     suspend fun checkConnection(context: Context, reload: Boolean = false) {
@@ -47,17 +53,32 @@ object WatchRepo {
         } catch (_: Exception) {
             WatchStatus.NotConnected
         }
-        val before = _state.value.status
-        _state.update { it.copy(status = status) }
-        if (status is WatchStatus.Ready && (reload || before !is WatchStatus.Ready || _state.value.library == null)) refresh(context)
+        val reconnected = setStatus(status)
+        if (status !is WatchStatus.Ready) return
+        // Without a library keep trying, but not on every check if the watch isn't answering.
+        val retry = _state.value.library == null && failedAt.let { it == null || SystemClock.elapsedRealtime() - it >= RETRY_MS }
+        if (reload || reconnected || retry) refresh(context, automatic = true)
     }
 
-    suspend fun refresh(context: Context) = request(context, LibraryRequest.GET)
+    /** Returns whether this is a different connection from before. */
+    private fun setStatus(status: WatchStatus): Boolean {
+        val changed = (_state.value.status as? WatchStatus.Ready)?.node?.id != (status as? WatchStatus.Ready)?.node?.id
+        if (changed) {
+            failedAt = null
+            reported = false
+        }
+        _state.update { it.copy(status = status) }
+        return changed
+    }
+
+    /** An [automatic] refresh, one the user didn't ask for, reports failure only once per connection. */
+    suspend fun refresh(context: Context, automatic: Boolean = false) =
+        request(context, LibraryRequest.GET, automatic = automatic)
 
     /** For the sender, which may find the watch before any screen has looked. */
     suspend fun refresh(context: Context, watch: WatchStatus.Ready): Boolean {
-        _state.update { it.copy(status = watch) }
-        return refresh(context)
+        setStatus(watch)
+        return refresh(context, automatic = true)
     }
 
     fun deleteSongs(context: Context, ids: Collection<String>) =
@@ -82,10 +103,12 @@ object WatchRepo {
     fun clearProblem() = _state.update { it.copy(problem = null) }
 
     /** Returns whether it worked; if not, [WatchState.problem] says why. */
-    private suspend fun request(context: Context, path: String, data: String = ""): Boolean = oneAtATime.withLock {
+    private suspend fun request(
+        context: Context, path: String, data: String = "", automatic: Boolean = false,
+    ): Boolean = oneAtATime.withLock {
         val node = (_state.value.status as? WatchStatus.Ready)?.node
         if (node == null) {
-            _state.update { it.copy(problem = "Your watch isn't connected") }
+            if (!automatic) _state.update { it.copy(problem = "Your watch isn't connected") }
             return@withLock false
         }
         _state.update { it.copy(busy = true) }
@@ -94,12 +117,17 @@ object WatchRepo {
                 Wearable.getMessageClient(context).sendRequest(node.id, path, pack(data)).await()
             }
             val library = WatchLibrary.decode(answer)
+            failedAt = null
             _state.update { it.copy(library = library, problem = null) }
             true
         } catch (e: Exception) {
             if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
             android.util.Log.w("WristPlayer", "Request $path failed", e)
-            _state.update { it.copy(problem = "The watch didn't answer. Keep it close and make sure Wrist Player there is up to date.") }
+            failedAt = SystemClock.elapsedRealtime()
+            if (!automatic || !reported) {
+                reported = true
+                _state.update { it.copy(problem = "The watch didn't answer. Keep it close and make sure Wrist Player there is up to date.") }
+            }
             false
         } finally {
             _state.update { it.copy(busy = false) }

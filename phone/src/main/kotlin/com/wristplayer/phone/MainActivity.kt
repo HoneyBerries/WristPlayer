@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -80,6 +81,8 @@ private fun PhoneApp(shared: Int, sharedSeen: () -> Unit) {
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var unsaved by remember { mutableStateOf(false) }
+    // Keeps each tab's search, ticks and scroll position while another tab or the editor is showing.
+    val tabs = rememberSaveableStateHolder()
     LaunchedEffect(shared) {
         if (shared == 0) return@LaunchedEffect
         tab = Tab.SEND
@@ -112,10 +115,12 @@ private fun PhoneApp(shared: Int, sharedSeen: () -> Unit) {
     ) { inner ->
         Column(Modifier.padding(inner).fillMaxSize()) {
             WatchBanner(watch)
-            when (tab) {
-                Tab.SEND -> SendScreen(watch)
-                Tab.WATCH -> SongsScreen(watch)
-                Tab.PLAYLISTS -> PlaylistsScreen(watch) { editing = it }
+            tabs.SaveableStateProvider(tab) {
+                when (tab) {
+                    Tab.SEND -> SendScreen(watch)
+                    Tab.WATCH -> SongsScreen(watch)
+                    Tab.PLAYLISTS -> PlaylistsScreen(watch) { editing = it }
+                }
             }
         }
     }

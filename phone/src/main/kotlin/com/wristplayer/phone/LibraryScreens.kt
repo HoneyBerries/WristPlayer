@@ -5,13 +5,20 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -29,7 +36,7 @@ fun SongsScreen(watch: WatchState) {
     var search by rememberSaveable { mutableStateOf("") }
     var picked by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var confirm by remember { mutableStateOf(false) }
-    val library = watch.library ?: return Empty("The songs on your watch show up here once it's connected.")
+    val library = watch.library ?: return NoLibrary(watch, "The songs on your watch show up here once it's connected.")
     // Songs may have been deleted on the watch in the meantime.
     val selected = picked.filter { id -> library.songs.any { it.id == id } }
     val connected = watch.status is WatchStatus.Ready
@@ -82,7 +89,7 @@ fun SongsScreen(watch: WatchState) {
 
 @Composable
 fun PlaylistsScreen(watch: WatchState, edit: (String) -> Unit) {
-    val library = watch.library ?: return Empty("Your playlists show up here once your watch is connected.")
+    val library = watch.library ?: return NoLibrary(watch, "Your playlists show up here once your watch is connected.")
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             FilledTonalButton(
@@ -154,19 +161,33 @@ fun PlaylistEditor(
                     Button(enabled = canSave, onClick = {
                         WatchRepo.savePlaylist(context, Playlist(newId, name.trim(), kept))
                         waiting = true
-                    }) { Text("Save") }
+                    }) {
+                        // The label stays in place, unseen, so the button keeps its width.
+                        Box(contentAlignment = Alignment.Center) {
+                            Text("Save", Modifier.alpha(if (waiting) 0f else 1f))
+                            if (waiting) CircularProgressIndicator(
+                                Modifier.size(18.dp).semantics { contentDescription = "Waiting for the watch" }, strokeWidth = 2.dp
+                            )
+                        }
+                    }
                     Spacer(Modifier.width(8.dp))
                 }
             )
         }
     ) { inner ->
         Column(Modifier.padding(inner).imePadding()) {
-            OutlinedTextField(name, { name = it.take(40) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), label = { Text("Name") }, singleLine = true)
+            OutlinedTextField(name, { name = it.takeWhole(40) }, Modifier.fillMaxWidth().padding(horizontal = 16.dp), label = { Text("Name") }, singleLine = true)
             Text("${songCount(kept.size)} · plays in the order you tick them", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             SearchField(search, Modifier.padding(horizontal = 16.dp).fillMaxWidth()) { search = it }
-            LazyColumn(Modifier.fillMaxSize()) {
-                items(library?.songs.orEmpty().matching(search), key = { it.id }) {
-                    SongRow(it, it.id in chosen) { chosen = chosen.toggle(it.id) }
+            if (library == null) NoLibrary(watch, "Connect your watch to see its songs. Your changes are kept.")
+            else {
+                val shown = library.songs.matching(search)
+                if (shown.isEmpty()) Empty(if (library.songs.isEmpty()) "No songs on your watch." else "No songs match.")
+                LazyColumn(Modifier.fillMaxSize()) {
+                    items(shown, key = { it.id }) {
+                        // Counted in what will be saved, so songs gone from the watch take no number.
+                        SongRow(it, it.id in chosen, kept.indexOf(it.id) + 1) { chosen = chosen.toggle(it.id) }
+                    }
                 }
             }
         }
@@ -197,16 +218,27 @@ fun PlaylistEditor(
     )
 }
 
+/** [position] is the song's place in a playlist, counting from 1, or 0 for none. */
 @Composable
-private fun SongRow(song: WatchSong, ticked: Boolean, onClick: () -> Unit) = ListItem(
+private fun SongRow(song: WatchSong, ticked: Boolean, position: Int = 0, onClick: () -> Unit) = ListItem(
     leadingContent = { Cover(song.title) },
     headlineContent = { Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
     supportingContent = {
         val time = if (song.durationMs > 0) "%d:%02d".format(song.durationMs / 60_000, song.durationMs / 1000 % 60) else ""
         Text(listOf(song.artist, time).filter { it.isNotEmpty() }.joinToString(" · "), maxLines = 1, overflow = TextOverflow.Ellipsis)
     },
-    trailingContent = { Checkbox(ticked, onCheckedChange = { onClick() }) },
+    trailingContent = {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Read out as part of the row instead, where a bare number would mean little.
+            if (position > 0) Text(
+                "$position", Modifier.clearAndSetSemantics {},
+                color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium
+            )
+            Checkbox(ticked, onCheckedChange = { onClick() })
+        }
+    },
     modifier = Modifier.clickable(onClick = onClick)
+        .semantics { if (position > 0) stateDescription = "Number $position in playlist" }
 )
 
 @Composable
@@ -219,6 +251,26 @@ private fun SearchField(text: String, modifier: Modifier, onChange: (String) -> 
 private fun Empty(text: String) = Text(
     text, Modifier.fillMaxWidth().padding(32.dp), textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant
 )
+
+/** What to show in place of the songs before they have been read; [away] is for when there's no watch. */
+@Composable
+private fun NoLibrary(watch: WatchState, away: String) {
+    if (watch.status !is WatchStatus.Ready) return Empty(away)
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (watch.busy) {
+            CircularProgressIndicator(Modifier.padding(top = 32.dp))
+            Empty("Reading songs…")
+        } else {
+            Empty("Couldn't read the songs on your watch")
+            FilledTonalButton(onClick = { scope.launch { WatchRepo.refresh(context) } }) { Text("Retry") }
+        }
+    }
+}
+
+/** Like [take], but never cuts an emoji or other two-part character in half. */
+private fun String.takeWhole(n: Int) = take(n).let { if (it.lastOrNull()?.isHighSurrogate() == true) it.dropLast(1) else it }
 
 private fun List<WatchSong>.matching(search: String) = search.trim().let { s ->
     if (s.isEmpty()) this else filter { it.title.contains(s, true) || it.artist.contains(s, true) || it.album.contains(s, true) }

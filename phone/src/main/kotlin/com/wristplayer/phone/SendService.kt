@@ -94,7 +94,11 @@ class SendService : Service() {
             context.startService(Intent(context, SendService::class.java).setAction(ACTION_STOP))
         }
 
-        fun clearFinished() = _transfers.update { l -> l.filter { it.stage == Stage.WAITING || it.stage == Stage.SENDING } }
+        /** Removes the sent songs. Failed ones stay, for Retry, until they are all that's left to clear. */
+        fun clearFinished() = _transfers.update { l ->
+            val clear = if (l.any { it.stage == Stage.DONE }) Stage.DONE else Stage.FAILED
+            l.filter { it.stage != clear }
+        }
 
         private val appScope = MainScope()
 
@@ -369,6 +373,12 @@ class SendService : Service() {
 
     private fun summary(): Notification = Notification.Builder(this, CHANNEL)
         .setSmallIcon(R.drawable.ic_note)
-        .setContentTitle(if (failed == 0) "${songCount(sent)} sent" else "$sent sent, $failed failed")
+        .setContentTitle(
+            when {
+                failed == 0 -> "${songCount(sent)} sent"
+                sent == 0 -> "${songCount(failed)} failed to send"
+                else -> "$sent sent, $failed failed"
+            }
+        )
         .setContentIntent(openApp()).setAutoCancel(true).build()
 }
