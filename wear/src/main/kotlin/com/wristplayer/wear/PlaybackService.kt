@@ -48,6 +48,10 @@ class PlaybackService : MediaSessionService() {
     private lateinit var player: ExoPlayer
     /** The last move was to an earlier song, so an unplayable one is skipped that way too. */
     private var backwards = false
+    /** Unplayable songs passed over since one last played or the user last asked for something. */
+    private var errorsInARow = 0
+    /** An undecodable song, not the user, paused the player. */
+    private var pausedByBadSong = false
     private var forgetSkipped: Job? = null
     /** Goes up when playback resumes, to restart the sleep timer's wait. */
     private val resumes = MutableStateFlow(0)
@@ -95,6 +99,7 @@ class PlaybackService : MediaSessionService() {
             combine(sleepAt, resumes) { at, _ -> at }.collectLatest { at ->
                 if (at == null) return@collectLatest
                 delay(at - System.currentTimeMillis())
+                pausedByBadSong = false // stay paused, even if the user skips on
                 player.pause()
                 sleepAt.value = null
             }
@@ -163,8 +168,6 @@ class PlaybackService : MediaSessionService() {
     }
 
     private inner class KeepGoing : Player.Listener {
-        private var errorsInARow = 0
-
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (isPlaying && !player.currentTracks.cantPlayAudio) {
                 errorsInARow = 0
@@ -177,7 +180,10 @@ class PlaybackService : MediaSessionService() {
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            if (playWhenReady) checkSleepTimer()
+            if (playWhenReady) {
+                pausedByBadSong = false
+                checkSleepTimer()
+            }
         }
 
         override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
@@ -193,8 +199,11 @@ class PlaybackService : MediaSessionService() {
             // Also checked on ready and on play, in case the same unplayable song comes round again.
             if (events.containsAny(
                     Player.EVENT_TRACKS_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED
-                ) && p.currentTracks.cantPlayAudio && !skipOn()
-            ) p.pause()
+                ) && p.currentTracks.cantPlayAudio && !skipOn() && p.playWhenReady
+            ) {
+                pausedByBadSong = true
+                p.pause()
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) { skipOn() }
@@ -221,28 +230,55 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    /** What the screen, earbuds and notification control: remembers which way they last moved. */
+    /**
+     * What the screen, earbuds and notification control: notes what the user asked for, and which
+     * way they last moved.
+     */
     private inner class NoteDirection(player: Player) : ForwardingPlayer(player) {
+        override fun play() {
+            errorsInARow = 0
+            super.play()
+        }
+
+        override fun pause() {
+            pausedByBadSong = false // now the user wants it paused
+            super.pause()
+        }
+
+        override fun setPlayWhenReady(playWhenReady: Boolean) {
+            if (playWhenReady) errorsInARow = 0 else pausedByBadSong = false
+            super.setPlayWhenReady(playWhenReady)
+        }
+
         override fun seekToPrevious() = back { super.seekToPrevious() }
         override fun seekToPreviousMediaItem() = back { super.seekToPreviousMediaItem() }
-
-        override fun seekToNext() {
-            backwards = false
-            super.seekToNext()
-        }
-
-        override fun seekToNextMediaItem() {
-            backwards = false
-            super.seekToNextMediaItem()
-        }
+        override fun seekToNext() = forward { super.seekToNext() }
+        override fun seekToNextMediaItem() = forward { super.seekToNextMediaItem() }
 
         private fun back(seek: () -> Unit) {
             val before = backwards
             val from = currentMediaItemIndex
             backwards = true
-            seek()
+            move(seek)
             // Previous may only have restarted the current song.
             if (currentMediaItemIndex == from) backwards = before
+        }
+
+        private fun forward(seek: () -> Unit) {
+            backwards = false
+            move(seek)
+        }
+
+        /** Seeks, and gets going again if an unplayable song had stopped the music. */
+        private fun move(seek: () -> Unit) {
+            errorsInARow = 0
+            val from = currentMediaItemIndex
+            val position = currentPosition
+            seek()
+            if (currentMediaItemIndex == from && currentPosition == position) return // nowhere to go
+            if (playerError != null) prepare()
+            // Not play(), which would also undo a pause the user asked for.
+            if (pausedByBadSong) super.play()
         }
     }
 
@@ -251,7 +287,9 @@ class PlaybackService : MediaSessionService() {
         override fun onAddMediaItems(
             mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: List<MediaItem>
         ): ListenableFuture<List<MediaItem>> {
-            backwards = false // a new queue
+            // A new queue.
+            backwards = false
+            errorsInARow = 0
             val byId = Library.songs.value.orEmpty().associateBy { it.id }
             return Futures.immediateFuture(mediaItems.mapNotNull { byId[it.mediaId]?.toMediaItem() })
         }
