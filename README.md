@@ -39,6 +39,12 @@ Both apps must come from the same build: they only talk to each other if their s
 
 Needs JDK 17+ and the Android SDK. `./gradlew :protocol:test :wear:assembleRelease :phone:assembleRelease`
 
-`signing.jks` is a throwaway key for installing on your own devices. Keep it, or updates will not
-install over the existing app; make a new private one before publishing anywhere.
+`signing.jks`, the private signing key, is not in this repository. With your copy in the project
+folder, builds install over the apps you already have. Without it, builds are signed with your
+computer's debug key: the two apps still work together, but Android will not install them over
+copies signed with a different key.
 Debug builds of the watch app also play through the speaker, for testing on an emulator.
+
+## License
+
+[GNU General Public License, version 3](LICENSE).

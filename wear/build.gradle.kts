@@ -24,11 +24,13 @@ android {
         }
     }
     buildTypes {
-        debug { signingConfig = signingConfigs["shared"]
+        // signing.jks is private and not in the repository. Without it, use this computer's debug key.
+        val key = signingConfigs[if (rootProject.file("signing.jks").exists()) "shared" else "debug"]
+        debug { signingConfig = key
             // Lets the player be tested on an emulator, which has no Bluetooth earbuds.
             buildConfigField("boolean", "ALLOW_SPEAKER", "true") }
         release {
-            signingConfig = signingConfigs["shared"]
+            signingConfig = key
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             buildConfigField("boolean", "ALLOW_SPEAKER", "false")

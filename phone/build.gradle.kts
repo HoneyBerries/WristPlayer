@@ -24,9 +24,11 @@ android {
         }
     }
     buildTypes {
-        debug { signingConfig = signingConfigs["shared"] }
+        // signing.jks is private and not in the repository. Without it, use this computer's debug key.
+        val key = signingConfigs[if (rootProject.file("signing.jks").exists()) "shared" else "debug"]
+        debug { signingConfig = key }
         release {
-            signingConfig = signingConfigs["shared"]
+            signingConfig = key
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
