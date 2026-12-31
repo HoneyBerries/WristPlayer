@@ -11,13 +11,13 @@ import com.wristplayer.protocol.PART_SUFFIX
 import com.wristplayer.protocol.Reply
 import com.wristplayer.protocol.SongHeader
 import com.wristplayer.protocol.receiveSong
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.runBlocking
 import java.io.File
 import java.io.FilterInputStream
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.timer
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 
 data class Incoming(val name: String, val progress: Float)
 

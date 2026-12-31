@@ -26,9 +26,11 @@ android {
     buildTypes {
         // signing.jks is private and not in the repository. Without it, use this computer's debug key.
         val key = signingConfigs[if (rootProject.file("signing.jks").exists()) "shared" else "debug"]
-        debug { signingConfig = key
+        debug {
+            signingConfig = key
             // Lets the player be tested on an emulator, which has no Bluetooth earbuds.
-            buildConfigField("boolean", "ALLOW_SPEAKER", "true") }
+            buildConfigField("boolean", "ALLOW_SPEAKER", "true")
+        }
         release {
             signingConfig = key
             isMinifyEnabled = true
@@ -36,7 +38,10 @@ android {
             buildConfigField("boolean", "ALLOW_SPEAKER", "false")
         }
     }
-    buildFeatures { compose = true; buildConfig = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

@@ -18,26 +18,29 @@ import com.wristplayer.protocol.SPARE_BYTES
 import com.wristplayer.protocol.SongHeader
 import com.wristplayer.protocol.isOnWatch
 import com.wristplayer.protocol.sendSong
-import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.tasks.await
 import java.io.File
 import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.tasks.await
 
 enum class Stage { WAITING, SENDING, DONE, FAILED }
 
 data class Transfer(
-    val id: Long, val uri: Uri, val name: String = "Song",
-    val stage: Stage = Stage.WAITING, val progress: Float = 0f,
+    val id: Long,
+    val uri: Uri,
+    val name: String = "Song",
+    val stage: Stage = Stage.WAITING,
+    val progress: Float = 0f,
     /** Why it failed, or what it's waiting for. */
     val problem: String = "",
     /** False while [name] is still a placeholder. */
-    val named: Boolean = false,
+    val named: Boolean = false
 )
 
 /** Sends queued songs one at a time; a foreground service so it survives leaving the app. */
@@ -68,12 +71,19 @@ class SendService : Service() {
                     context.startForegroundService(intent)
                 } catch (_: SecurityException) {
                     // We may no longer read one of these files. Find out which, and send the rest.
-                    if (batch.size > 1) batch.forEach { send(context, listOf(it)) }
-                    else _transfers.update {
-                        it + Transfer(
-                            nextId++, batch.first(), batch.first().lastPathSegment ?: "Song",
-                            Stage.FAILED, problem = "Can't open this file any more. Add it again.", named = true
-                        )
+                    if (batch.size > 1) {
+                        batch.forEach { send(context, listOf(it)) }
+                    } else {
+                        _transfers.update {
+                            it + Transfer(
+                                nextId++,
+                                batch.first(),
+                                batch.first().lastPathSegment ?: "Song",
+                                Stage.FAILED,
+                                problem = "Can't open this file any more. Add it again.",
+                                named = true
+                            )
+                        }
                     }
                 }
             }
@@ -110,8 +120,10 @@ class SendService : Service() {
 
     private val scope = MainScope()
     private var worker: Job? = null
+
     @Volatile private var openChannel: ChannelClient.Channel? = null
     private var lastStartId = 0
+
     /** The watch was reachable, so if it vanishes it is worth waiting for. */
     private var seenWatch = false
     private var sent = 0
@@ -136,9 +148,15 @@ class SendService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (Build.VERSION.SDK_INT >= 29)
-            startForeground(PROGRESS_NOTE, notification("Getting ready"), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        else startForeground(PROGRESS_NOTE, notification("Getting ready"))
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(
+                PROGRESS_NOTE,
+                notification("Getting ready"),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            )
+        } else {
+            startForeground(PROGRESS_NOTE, notification("Getting ready"))
+        }
 
         val clip = intent?.clipData
         if (clip != null) {
@@ -159,7 +177,13 @@ class SendService : Service() {
         openChannel?.let { Wearable.getChannelClient(this).close(it) }
         _transfers.update { l ->
             l.map {
-                if (it.stage == Stage.WAITING || it.stage == Stage.SENDING) it.copy(stage = Stage.FAILED, problem = "Stopped") else it
+                if (it.stage == Stage.WAITING ||
+                    it.stage == Stage.SENDING
+                ) {
+                    it.copy(stage = Stage.FAILED, problem = "Stopped")
+                } else {
+                    it
+                }
             }
         }
         if (wakeLock.isHeld) wakeLock.release()
@@ -176,8 +200,11 @@ class SendService : Service() {
             // After Stop the rows are already marked; don't overwrite them or announce a result.
             currentCoroutineContext().ensureActive()
             change(next.id) {
-                if (problem == null) it.copy(stage = Stage.DONE, progress = 1f, problem = "")
-                else it.copy(stage = Stage.FAILED, problem = problem)
+                if (problem == null) {
+                    it.copy(stage = Stage.DONE, progress = 1f, problem = "")
+                } else {
+                    it.copy(stage = Stage.FAILED, problem = problem)
+                }
             }
             if (problem == null) sent++ else failed++
         }
@@ -242,7 +269,11 @@ class SendService : Service() {
     /** The watch, waiting a while if it has wandered off; null if it never came back. */
     private suspend fun waitForWatch(id: Long): WatchStatus.Ready? {
         var watch = lookForWatch()
-        if (watch == WatchStatus.AppMissing && !seenWatch) throw Problem("Wrist Player isn't on the watch", retry = false)
+        if (watch == WatchStatus.AppMissing &&
+            !seenWatch
+        ) {
+            throw Problem("Wrist Player isn't on the watch", retry = false)
+        }
         if (watch !is WatchStatus.Ready) {
             change(id) { it.copy(stage = Stage.WAITING, progress = 0f, problem = AWAY) }
             showProgress(AWAY)
@@ -269,15 +300,22 @@ class SendService : Service() {
         withSizedStream(transfer.uri) { song, size ->
             val header = SongHeader(SongHeader.safeName(transfer.name), size)
             // Only trust the library if the watch has just told us: songs get deleted over there.
-            if (WatchRepo.refresh(this, watch)) WatchRepo.state.value.library?.let { library ->
-                if (isOnWatch(header.name, size, library.songs.map { it.id to it.size })) return@withSizedStream
-                if (library.freeBytes < size + SPARE_BYTES) throw Problem("The watch is full", retry = false)
+            if (WatchRepo.refresh(this, watch)) {
+                WatchRepo.state.value.library?.let { library ->
+                    if (isOnWatch(header.name, size, library.songs.map { it.id to it.size })) return@withSizedStream
+                    if (library.freeBytes < size + SPARE_BYTES) throw Problem("The watch is full", retry = false)
+                }
             }
             sendOverChannel(watch.node.id, header, song) { p -> change(transfer.id) { it.copy(progress = p) } }
         }
     }
 
-    private suspend fun sendOverChannel(node: String, header: SongHeader, song: InputStream, onProgress: (Float) -> Unit) {
+    private suspend fun sendOverChannel(
+        node: String,
+        header: SongHeader,
+        song: InputStream,
+        onProgress: (Float) -> Unit
+    ) {
         val client = Wearable.getChannelClient(this)
         try {
             // Not cancellable, so a channel that opens just as Stop is pressed still gets closed.
@@ -298,7 +336,10 @@ class SendService : Service() {
                         sendSong(song, out) { sent ->
                             lastSign.set(SystemClock.elapsedRealtime())
                             val p = sent / header.size.toFloat()
-                            if (p - shown > 0.01f) { shown = p; onProgress(p) }
+                            if (p - shown > 0.01f) {
+                                shown = p
+                                onProgress(p)
+                            }
                         }
                     }
                     lastSign.set(SystemClock.elapsedRealtime())
@@ -307,8 +348,13 @@ class SendService : Service() {
                     if (code < 0) throw IOException("The channel closed without a reply")
                     when (Reply.of(code)) {
                         Reply.SAVED -> Unit
+
                         Reply.NO_SPACE -> throw Problem("The watch is full", retry = false)
-                        Reply.INCOMPLETE, Reply.FAILED -> throw Problem("The watch didn't get the whole song", retry = true)
+
+                        Reply.INCOMPLETE, Reply.FAILED -> throw Problem(
+                            "The watch didn't get the whole song",
+                            retry = true
+                        )
                     }
                 } finally {
                     watchdog.cancel()
@@ -331,8 +377,11 @@ class SendService : Service() {
 
     /** Keeps a failing source file from looking like a lost connection. */
     private inner class Source(input: InputStream) : FilterInputStream(input) {
-        override fun read(b: ByteArray, off: Int, len: Int): Int =
-            try { super.read(b, off, len) } catch (e: IOException) { throw unreadable() }
+        override fun read(b: ByteArray, off: Int, len: Int): Int = try {
+            super.read(b, off, len)
+        } catch (e: IOException) {
+            throw unreadable()
+        }
     }
 
     /** Opens the file with its size; some apps don't report one, so then copy it first to find out. */
@@ -343,7 +392,9 @@ class SendService : Service() {
             val input = try {
                 size = contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: throw unreadable()
                 fun open() = contentResolver.openInputStream(uri) ?: throw unreadable()
-                if (size > 0) open() else {
+                if (size > 0) {
+                    open()
+                } else {
                     val file = File.createTempFile("song", null, cacheDir).also { copy = it }
                     open().use { from -> file.outputStream().use { from.copyTo(it) } }
                     size = file.length()

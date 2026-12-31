@@ -11,6 +11,8 @@ import androidx.media3.common.MediaMetadata
 import com.wristplayer.protocol.PART_SUFFIX
 import com.wristplayer.protocol.WatchLibrary
 import com.wristplayer.protocol.WatchSong
+import java.io.File
+import java.security.MessageDigest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,12 +23,17 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.File
-import java.security.MessageDigest
 
 data class Song(
-    val file: File, val title: String, val artist: String, val album: String, val durationMs: Long, val art: File?,
-    val albumArtist: String = "", val track: Int = 0, val disc: Int = 0,
+    val file: File,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val durationMs: Long,
+    val art: File?,
+    val albumArtist: String = "",
+    val track: Int = 0,
+    val disc: Int = 0
 ) {
     /** The file name: unique, and the same across restarts. */
     val id: String get() = file.name
@@ -49,9 +56,11 @@ data class Song(
 /** The songs stored on this watch. */
 object Library {
     private val _songs = MutableStateFlow<List<Song>?>(null)
+
     /** Null until the first scan has finished. */
     val songs: StateFlow<List<Song>?> = _songs
     private val scan = Mutex()
+
     /** For work that must finish even if the screen that asked for it is swiped away. */
     private val background = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -112,10 +121,12 @@ object Library {
     /** What the phone gets to see. */
     suspend fun describe(context: Context) = WatchLibrary(
         // Scans again: the phone asks right after sending a song, maybe before the receiver's own scan.
-        songs = refresh(context).map { WatchSong(it.id, it.title, it.artist, it.album, it.durationMs, it.file.length()) },
+        songs = refresh(context).map {
+            WatchSong(it.id, it.title, it.artist, it.album, it.durationMs, it.file.length())
+        },
         playlists = Saved.data(context).value.playlists,
         freeBytes = dir(context).usableSpace,
-        totalBytes = dir(context).totalSpace,
+        totalBytes = dir(context).totalSpace
     )
 
     private fun hash(text: String) =

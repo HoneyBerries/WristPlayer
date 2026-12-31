@@ -39,6 +39,9 @@ Both apps must come from the same build: they only talk to each other if their s
 
 Needs JDK 17+ and the Android SDK. `./gradlew :protocol:test :wear:assembleRelease :phone:assembleRelease`
 
+Checks: `./gradlew ktlintCheck lint` (`./gradlew ktlintFormat` fixes most style problems).
+GitHub Actions runs these, the tests and both builds on every push and pull request.
+
 `signing.jks`, the private signing key, is not in this repository. With your copy in the project
 folder, builds install over the apps you already have. Without it, builds are signed with your
 computer's debug key: the two apps still work together, but Android will not install them over

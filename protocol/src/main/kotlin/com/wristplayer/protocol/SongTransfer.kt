@@ -12,7 +12,10 @@ const val WATCH_CAPABILITY = "wrist_player_watch"
 
 /** What the watch answers once it has dealt with a song. */
 enum class Reply(val code: Int) {
-    SAVED(1), NO_SPACE(2), INCOMPLETE(3), FAILED(4);
+    SAVED(1),
+    NO_SPACE(2),
+    INCOMPLETE(3),
+    FAILED(4);
 
     companion object {
         fun of(code: Int) = entries.firstOrNull { it.code == code } ?: FAILED
@@ -48,7 +51,11 @@ data class SongHeader(val name: String, val size: Long) {
                 clean = trimmed.replaceRange(dot, dot + 1, "_")
             }
             val ext = extensionOf(clean)
-            var base = if (ext.isEmpty()) clean.trimEnd { it == '.' || it.isWhitespace() } else clean.dropLast(ext.length + 1)
+            var base = if (ext.isEmpty()) {
+                clean.trimEnd { it == '.' || it.isWhitespace() }
+            } else {
+                clean.dropLast(ext.length + 1)
+            }
             if (base.length > MAX_NAME) {
                 // The hash keeps long names that start the same from landing on one file.
                 val hash = MessageDigest.getInstance("SHA-1").digest(clean.toByteArray())
@@ -117,7 +124,11 @@ fun sendSong(song: InputStream, out: OutputStream, onProgress: (Long) -> Unit) {
  * byte has arrived, so a dropped connection never leaves a half song in the library.
  */
 fun receiveSong(
-    header: SongHeader, input: InputStream, dir: File, freeBytes: Long, onProgress: (Long) -> Unit = {},
+    header: SongHeader,
+    input: InputStream,
+    dir: File,
+    freeBytes: Long,
+    onProgress: (Long) -> Unit = {}
 ): Reply {
     if (freeBytes < header.size + SPARE_BYTES) {
         // Take the song anyway: replying early makes the phone's write fail before it hears why.
@@ -129,7 +140,12 @@ fun receiveSong(
     val part = File.createTempFile("incoming", PART_SUFFIX, dir)
     try {
         var received = 0L
-        part.outputStream().use { out -> sendSong(input, out) { received = it; onProgress(it) } }
+        part.outputStream().use { out ->
+            sendSong(input, out) {
+                received = it
+                onProgress(it)
+            }
+        }
         if (received != header.size) return Reply.INCOMPLETE
         val target = File(dir, slotFor(header.name, header.size, dir))
         return if (part.renameTo(target)) Reply.SAVED else Reply.FAILED

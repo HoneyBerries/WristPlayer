@@ -1,29 +1,39 @@
 package com.wristplayer.protocol
 
+import java.io.*
+import kotlin.concurrent.thread
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.io.*
-import kotlin.concurrent.thread
 
 class SongTransferTest {
     @get:Rule val tmp = TemporaryFolder()
     private val lots = Long.MAX_VALUE
 
     @Test fun headerSurvivesAwkwardNames() {
-        for (name in listOf("a b+c%2F.mp3", "Beyoncé – Déjà Vu #1?.m4a", "夜に駆ける.flac", "noextension"))
+        for (name in listOf("a b+c%2F.mp3", "Beyoncé – Déjà Vu #1?.m4a", "夜に駆ける.flac", "noextension")) {
             assertEquals(SongHeader(name, 42), SongHeader.parse(SongHeader(name, 42).toPath()))
+        }
     }
 
     @Test fun rejectsForeignPaths() {
-        for (p in listOf("/other/1/a", "/song/x/a", "/song/0/a", "/song/5", "/song/5/a/b"))
+        for (p in listOf("/other/1/a", "/song/x/a", "/song/0/a", "/song/5", "/song/5/a/b")) {
             assertNull(p, SongHeader.parse(p))
+        }
     }
 
     @Test fun namesCannotEscapeTheMusicFolder() {
         val dir = tmp.root.canonicalFile
-        for (n in listOf("../../etc/x.mp3", "..", "/abs.mp3", ".hidden", "a\u0000b.mp3", "", "é".repeat(500) + ".mp3")) {
+        for (n in listOf(
+            "../../etc/x.mp3",
+            "..",
+            "/abs.mp3",
+            ".hidden",
+            "a\u0000b.mp3",
+            "",
+            "é".repeat(500) + ".mp3"
+        )) {
             val safe = SongHeader.safeName(n)
             assertEquals(dir, File(dir, safe).canonicalFile.parentFile)
             assertTrue(safe, safe.isNotBlank() && !safe.startsWith(".") && safe.toByteArray().size < 255)
@@ -32,7 +42,8 @@ class SongTransferTest {
 
     @Test fun songArrivesIntact() {
         val song = ByteArray(3_000_001) { (it * 31).toByte() }
-        val out = PipedOutputStream(); val input = PipedInputStream(out)
+        val out = PipedOutputStream()
+        val input = PipedInputStream(out)
         var last = 0L
         val sender = thread { out.use { o -> sendSong(song.inputStream(), o) { last = it } } }
         assertEquals(Reply.SAVED, receiveSong(SongHeader("a.mp3", song.size.toLong()), input, tmp.root, lots))
@@ -43,23 +54,31 @@ class SongTransferTest {
     }
 
     @Test fun cutOffSongLeavesNothingBehind() {
-        assertEquals(Reply.INCOMPLETE, receiveSong(SongHeader("a.mp3", 100), ByteArray(60).inputStream(), tmp.root, lots))
+        assertEquals(
+            Reply.INCOMPLETE,
+            receiveSong(SongHeader("a.mp3", 100), ByteArray(60).inputStream(), tmp.root, lots)
+        )
         assertEquals(0, tmp.root.list()!!.size)
     }
 
     @Test fun droppedConnectionKeepsTheOldCopy() {
         File(tmp.root, "a.mp3").writeText("old")
-        val broken = object : InputStream() { override fun read(): Int = throw IOException("gone") }
+        val broken = object : InputStream() {
+            override fun read(): Int = throw IOException("gone")
+        }
         assertThrows(IOException::class.java) { receiveSong(SongHeader("a.mp3", 100), broken, tmp.root, lots) }
         assertEquals("old", File(tmp.root, "a.mp3").readText())
         assertEquals(1, tmp.root.list()!!.size)
     }
 
-    @Test fun refusesWhenFull() =
-        assertEquals(Reply.NO_SPACE, receiveSong(SongHeader("a.mp3", 100), ByteArray(100).inputStream(), tmp.root, 1000))
+    @Test fun refusesWhenFull() = assertEquals(
+        Reply.NO_SPACE,
+        receiveSong(SongHeader("a.mp3", 100), ByteArray(100).inputStream(), tmp.root, 1000)
+    )
 
     private fun receive(name: String, text: String) = assertEquals(
-        Reply.SAVED, receiveSong(SongHeader(name, text.length.toLong()), text.byteInputStream(), tmp.root, lots)
+        Reply.SAVED,
+        receiveSong(SongHeader(name, text.length.toLong()), text.byteInputStream(), tmp.root, lots)
     )
 
     private fun files() = tmp.root.listFiles()!!.associate { it.name to it.readText() }
@@ -109,7 +128,7 @@ class SongTransferTest {
     @Test fun makingANameSafeTwiceChangesNothing() {
         val names = listOf(
             ". . a", "a . .", "a .mp3", "x..mp3", " .mp3", "Mr. Brightside", "Mr. " + "y".repeat(90),
-            "z".repeat(59) + ". tail", "a".repeat(50) + "\uD83C\uDFB5".repeat(30) + ".flac", "é".repeat(500),
+            "z".repeat(59) + ". tail", "a".repeat(50) + "\uD83C\uDFB5".repeat(30) + ".flac", "é".repeat(500)
         )
         for (name in names) {
             val once = SongHeader.safeName(name)
@@ -126,7 +145,12 @@ class SongTransferTest {
 
     @Test fun namesNeverLookLikePartFiles() {
         val names = listOf(
-            "a.part", "a.PART", "a.Part . .", ".part.part", "x".repeat(60) + ".part", "y".repeat(200) + ".part",
+            "a.part",
+            "a.PART",
+            "a.Part . .",
+            ".part.part",
+            "x".repeat(60) + ".part",
+            "y".repeat(200) + ".part"
         )
         for (name in names) {
             val safe = SongHeader.safeName(name)

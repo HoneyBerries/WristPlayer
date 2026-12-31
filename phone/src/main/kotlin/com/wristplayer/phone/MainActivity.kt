@@ -52,7 +52,9 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class Tab(val title: String, val icon: Int) {
-    SEND("Send", R.drawable.ic_send), WATCH("On watch", R.drawable.ic_watch), PLAYLISTS("Playlists", R.drawable.ic_playlist)
+    SEND("Send", R.drawable.ic_send),
+    WATCH("On watch", R.drawable.ic_watch),
+    PLAYLISTS("Playlists", R.drawable.ic_playlist)
 }
 
 @Composable
@@ -89,11 +91,16 @@ private fun PhoneApp(shared: Int, sharedSeen: () -> Unit) {
         if (editing != null && unsaved) {
             val message = "Added ${songCount(shared)}"
             scope.launch { snackbar.showSnackbar(message) }
-        } else editing = null
+        } else {
+            editing = null
+        }
         sharedSeen()
     }
     LaunchedEffect(watch.problem) {
-        watch.problem?.let { snackbar.showSnackbar(it); WatchRepo.clearProblem() }
+        watch.problem?.let {
+            snackbar.showSnackbar(it)
+            WatchRepo.clearProblem()
+        }
     }
 
     editing?.let { id ->
@@ -106,8 +113,10 @@ private fun PhoneApp(shared: Int, sharedSeen: () -> Unit) {
             NavigationBar {
                 Tab.entries.forEach {
                     NavigationBarItem(
-                        selected = tab == it, onClick = { tab = it },
-                        icon = { Icon(painterResource(it.icon), null) }, label = { Text(it.title) }
+                        selected = tab == it,
+                        onClick = { tab = it },
+                        icon = { Icon(painterResource(it.icon), null) },
+                        label = { Text(it.title) }
                     )
                 }
             }

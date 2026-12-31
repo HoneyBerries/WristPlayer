@@ -49,7 +49,11 @@ fun PlayerScreen(player: Player?, openOptions: () -> Unit) {
     var turned by remember { mutableFloatStateOf(0f) }
     var showVolume by remember { mutableStateOf(false) }
     LaunchedEffect(volume.changes) {
-        if (volume.changes > 0) { showVolume = true; delay(1500); showVolume = false }
+        if (volume.changes > 0) {
+            showVolume = true
+            delay(1500)
+            showVolume = false
+        }
     }
     // A State, because the ring keeps the first progress lambda it is given.
     val ring by rememberUpdatedState(if (showVolume) volume.level else now.progress)
@@ -61,7 +65,10 @@ fun PlayerScreen(player: Player?, openOptions: () -> Unit) {
                 .onRotaryScrollEvent {
                     turned += it.verticalScrollPixels
                     val steps = (turned / 40f).toInt()
-                    if (steps != 0) { turned -= steps * 40f; volume.change(steps) }
+                    if (steps != 0) {
+                        turned -= steps * 40f
+                        volume.change(steps)
+                    }
                     true
                 }
                 .requestFocusOnHierarchyActive()
@@ -71,9 +78,16 @@ fun PlayerScreen(player: Player?, openOptions: () -> Unit) {
             Backdrop(now.title, song)
             CircularProgressIndicator(
                 progress = { ring },
-                modifier = Modifier.fillMaxSize().padding(4.dp), strokeWidth = 6.dp,
+                modifier = Modifier.fillMaxSize().padding(4.dp),
+                strokeWidth = 6.dp,
                 colors = ProgressIndicatorDefaults.colors(
-                    indicatorBrush = if (showVolume) Brush.linearGradient(listOf(Sunset.Violet, Sunset.Pink)) else Sunset.glow,
+                    indicatorBrush = if (showVolume) {
+                        Brush.linearGradient(
+                            listOf(Sunset.Violet, Sunset.Pink)
+                        )
+                    } else {
+                        Sunset.glow
+                    },
                     trackBrush = Brush.linearGradient(listOf(Color(0x40FFFFFF), Color(0x40FFFFFF)))
                 )
             )
@@ -81,12 +95,16 @@ fun PlayerScreen(player: Player?, openOptions: () -> Unit) {
                 // Sized for a 192 dp round watch: the buttons stay inside the ring, and the text,
                 // nearer the narrow top, scrolls when it doesn't fit (long titles, big fonts).
                 Modifier.fillMaxSize().padding(horizontal = 14.dp),
-                Arrangement.spacedBy(4.dp, Alignment.CenterVertically), Alignment.CenterHorizontally
+                Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+                Alignment.CenterHorizontally
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(now.title.ifEmpty { "Nothing playing" },
+                    Text(
+                        now.title.ifEmpty { "Nothing playing" },
                         Modifier.padding(horizontal = 34.dp).basicMarquee(iterations = Int.MAX_VALUE),
-                        style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1
+                    )
                     Text(
                         when {
                             showVolume -> "Volume ${(volume.level * 100).toInt()}%"
@@ -96,11 +114,18 @@ fun PlayerScreen(player: Player?, openOptions: () -> Unit) {
                             else -> now.artist
                         },
                         Modifier.padding(horizontal = 18.dp).basicMarquee(iterations = Int.MAX_VALUE),
-                        style = MaterialTheme.typography.bodySmall, color = Sunset.Amber, maxLines = 1
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Sunset.Amber,
+                        maxLines = 1
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { player?.seekToPrevious() }, modifier = Modifier.size(48.dp)) { Icon(painterResource(R.drawable.ic_previous), "Previous") }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = {
+                        player?.seekToPrevious()
+                    }, modifier = Modifier.size(48.dp)) { Icon(painterResource(R.drawable.ic_previous), "Previous") }
                     IconButton(
                         onClick = { player?.playOrPause(now.playing) },
                         modifier = Modifier.size(56.dp).background(Sunset.glow, CircleShape),
@@ -108,14 +133,19 @@ fun PlayerScreen(player: Player?, openOptions: () -> Unit) {
                     ) {
                         Icon(
                             painterResource(if (now.playing) R.drawable.ic_pause else R.drawable.ic_play),
-                            if (now.playing) "Pause" else "Play", Modifier.size(30.dp)
+                            if (now.playing) "Pause" else "Play",
+                            Modifier.size(30.dp)
                         )
                     }
-                    IconButton(onClick = { player?.seekToNext() }, modifier = Modifier.size(48.dp)) { Icon(painterResource(R.drawable.ic_next), "Next") }
+                    IconButton(onClick = {
+                        player?.seekToNext()
+                    }, modifier = Modifier.size(48.dp)) { Icon(painterResource(R.drawable.ic_next), "Next") }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val liked = now.id in saved.favourites
-                    IconButton(onClick = { now.id?.let { Saved.toggleFavourite(context, it) } }, modifier = Modifier.size(44.dp)) {
+                    IconButton(onClick = {
+                        now.id?.let { Saved.toggleFavourite(context, it) }
+                    }, modifier = Modifier.size(44.dp)) {
                         Icon(
                             painterResource(if (liked) R.drawable.ic_heart else R.drawable.ic_heart_outline),
                             if (liked) "Remove from favourites" else "Add to favourites",
@@ -129,7 +159,8 @@ fun PlayerScreen(player: Player?, openOptions: () -> Unit) {
                             Icon(
                                 painterResource(if (one) R.drawable.ic_repeat_one else R.drawable.ic_repeat),
                                 if (one) "Repeating this song" else "Repeating all songs",
-                                Modifier.size(16.dp), tint = Sunset.Coral
+                                Modifier.size(16.dp),
+                                tint = Sunset.Coral
                             )
                         }
                     }
@@ -146,8 +177,11 @@ fun PlayerScreen(player: Player?, openOptions: () -> Unit) {
 @Composable
 private fun Backdrop(title: String, song: Song?) {
     val art = rememberArt(song?.art)
-    if (art != null) Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = 0.2f)
-    else if (title.isNotEmpty()) Box(Modifier.fillMaxSize().background(Sunset.cover(title), alpha = 0.28f))
+    if (art != null) {
+        Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = 0.2f)
+    } else if (title.isNotEmpty()) {
+        Box(Modifier.fillMaxSize().background(Sunset.cover(title), alpha = 0.28f))
+    }
 }
 
 @Composable
@@ -159,7 +193,8 @@ fun OptionsScreen(player: Player?) {
     var minutesLeft by remember { mutableIntStateOf(0) }
     LaunchedEffect(sleepAt) {
         while (true) {
-            minutesLeft = sleepAt?.let { ((it - System.currentTimeMillis() + 59_999) / 60_000).toInt().coerceAtLeast(0) } ?: 0
+            minutesLeft =
+                sleepAt?.let { ((it - System.currentTimeMillis() + 59_999) / 60_000).toInt().coerceAtLeast(0) } ?: 0
             delay(5000)
         }
     }
@@ -167,17 +202,25 @@ fun OptionsScreen(player: Player?) {
         item { ListHeader { Text("Options", color = Sunset.Amber) } }
         item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                FilledTonalIconButton(onClick = { volume.change(-1) }) { Icon(painterResource(R.drawable.ic_minus), "Volume down") }
+                FilledTonalIconButton(onClick = {
+                    volume.change(-1)
+                }) { Icon(painterResource(R.drawable.ic_minus), "Volume down") }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(painterResource(R.drawable.ic_volume), null, tint = Sunset.Violet)
                     Text("${(volume.level * 100).toInt()}%")
                 }
-                FilledTonalIconButton(onClick = { volume.change(1) }) { Icon(painterResource(R.drawable.ic_plus), "Volume up") }
+                FilledTonalIconButton(onClick = {
+                    volume.change(1)
+                }) { Icon(painterResource(R.drawable.ic_plus), "Volume up") }
             }
         }
         item {
             SwitchButton(
-                checked = now.shuffle, onCheckedChange = { player?.shuffleModeEnabled = it }, modifier = Modifier.fillMaxWidth(),
+                checked = now.shuffle,
+                onCheckedChange = {
+                    player?.shuffleModeEnabled = it
+                },
+                modifier = Modifier.fillMaxWidth(),
                 icon = { Icon(painterResource(R.drawable.ic_shuffle), null) }
             ) { Text("Shuffle") }
         }
@@ -190,19 +233,33 @@ fun OptionsScreen(player: Player?) {
             Option("Repeat", label, R.drawable.ic_repeat, Sunset.Coral) { player?.repeatMode = next }
         }
         item {
-            Option("Sleep timer", if (sleepAt == null) "Off" else "$minutesLeft min left", R.drawable.ic_timer, Sunset.Amber) {
+            Option(
+                "Sleep timer",
+                if (sleepAt ==
+                    null
+                ) {
+                    "Off"
+                } else {
+                    "$minutesLeft min left"
+                },
+                R.drawable.ic_timer,
+                Sunset.Amber
+            ) {
                 // Off, 15, 30, 45, 60 minutes, then off again.
                 val next = if (sleepAt == null) 15 else (minutesLeft + 14) / 15 * 15 + 15
                 PlaybackService.sleepAt.value = if (next > 60) null else System.currentTimeMillis() + next * 60_000L
             }
         }
-        item { Option("Earbuds", "Connect or switch", R.drawable.ic_earbuds, Sunset.Pink) { openEarbudsPicker(context) } }
+        item {
+            Option("Earbuds", "Connect or switch", R.drawable.ic_earbuds, Sunset.Pink) { openEarbudsPicker(context) }
+        }
     }
 }
 
 @Composable
 private fun Option(title: String, value: String, icon: Int, tint: Color, onClick: () -> Unit) = FilledTonalButton(
-    onClick = onClick, modifier = Modifier.fillMaxWidth(),
+    onClick = onClick,
+    modifier = Modifier.fillMaxWidth(),
     icon = { Icon(painterResource(icon), null, tint = tint) },
     secondaryLabel = { Text(value) }
 ) { Text(title) }
@@ -223,9 +280,11 @@ private class Volume(context: Context) {
     private val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
     private var index by mutableIntStateOf(audio.getStreamVolume(AudioManager.STREAM_MUSIC))
     val level: Float get() = index / max.toFloat()
+
     /** Goes up on every change, even if the volume was already at its limit. */
     var changes by mutableIntStateOf(0)
         private set
+
     /** The newest volume asked for and not yet set, so fast turns don't queue up. */
     private var wanted: Int? = null
     private val turned = Channel<Unit>(Channel.CONFLATED)

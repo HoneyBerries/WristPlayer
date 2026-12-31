@@ -20,6 +20,7 @@ import androidx.media3.ui.WearUnsuitableOutputPlaybackSuppressionResolverListene
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.wristplayer.protocol.strings
+import kotlin.random.Random
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -30,7 +31,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import org.json.JSONArray
-import kotlin.random.Random
 
 /** Plays music with the screen off and the app closed. */
 @OptIn(UnstableApi::class)
@@ -38,6 +38,7 @@ class PlaybackService : MediaSessionService() {
     companion object {
         /** When to stop playing, in [System.currentTimeMillis] time; null when the timer is off. */
         val sleepAt = MutableStateFlow<Long?>(null)
+
         /** The title of the unplayable song just passed over, for a short while; null otherwise. */
         val skipped = MutableStateFlow<String?>(null)
         private const val SKIPPED_MS = 8_000L
@@ -46,13 +47,17 @@ class PlaybackService : MediaSessionService() {
     private val scope = MainScope()
     private var session: MediaSession? = null
     private lateinit var player: ExoPlayer
+
     /** The last move was to an earlier song, so an unplayable one is skipped that way too. */
     private var backwards = false
+
     /** Unplayable songs passed over since one last played or the user last asked for something. */
     private var errorsInARow = 0
+
     /** An undecodable song, not the user, paused the player. */
     private var pausedByBadSong = false
     private var forgetSkipped: Job? = null
+
     /** Goes up when playback resumes, to restart the sleep timer's wait. */
     private val resumes = MutableStateFlow(0)
 
@@ -61,7 +66,7 @@ class PlaybackService : MediaSessionService() {
         val music = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
         player = ExoPlayer.Builder(this)
-            .setAudioAttributes(music, /* handleAudioFocus= */ true)
+            .setAudioAttributes(music, true) // true: handle audio focus
             .setHandleAudioBecomingNoisy(true) // pause when the earbuds disconnect
             .setWakeMode(C.WAKE_MODE_LOCAL)
             .setSuppressPlaybackOnUnsuitableOutput(!BuildConfig.ALLOW_SPEAKER)
@@ -71,7 +76,10 @@ class PlaybackService : MediaSessionService() {
         player.addListener(KeepGoing())
 
         val openApp = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE
         )
         session = MediaSession.Builder(this, NoteDirection(player))
             .setSessionActivity(openApp)
@@ -87,13 +95,17 @@ class PlaybackService : MediaSessionService() {
                 // "next" to move on to. Turn repeat off while the queue changes.
                 val repeat = player.repeatMode
                 if (repeat == Player.REPEAT_MODE_ONE) player.repeatMode = Player.REPEAT_MODE_OFF
-                for (i in player.mediaItemCount - 1 downTo 0)
+                for (i in player.mediaItemCount - 1 downTo 0) {
                     if (player.getMediaItemAt(i).mediaId !in ids) player.removeMediaItem(i)
+                }
                 player.repeatMode = repeat
             }
         }
         scope.launch {
-            while (true) { delay(15_000); if (player.isPlaying) savePosition() }
+            while (true) {
+                delay(15_000)
+                if (player.isPlaying) savePosition()
+            }
         }
         scope.launch {
             combine(sleepAt, resumes) { at, _ -> at }.collectLatest { at ->
@@ -192,13 +204,19 @@ class PlaybackService : MediaSessionService() {
 
         override fun onEvents(p: Player, events: Player.Events) {
             if (events.containsAny(
-                    Player.EVENT_TIMELINE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED, Player.EVENT_REPEAT_MODE_CHANGED
+                    Player.EVENT_TIMELINE_CHANGED,
+                    Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
+                    Player.EVENT_REPEAT_MODE_CHANGED
                 )
-            ) saveQueue()
+            ) {
+                saveQueue()
+            }
             if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_IS_PLAYING_CHANGED)) savePosition()
             // Also checked on ready and on play, in case the same unplayable song comes round again.
             if (events.containsAny(
-                    Player.EVENT_TRACKS_CHANGED, Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED
+                    Player.EVENT_TRACKS_CHANGED,
+                    Player.EVENT_PLAYBACK_STATE_CHANGED,
+                    Player.EVENT_PLAY_WHEN_READY_CHANGED
                 ) && p.currentTracks.cantPlayAudio && !skipOn() && p.playWhenReady
             ) {
                 pausedByBadSong = true
@@ -206,7 +224,9 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
-        override fun onPlayerError(error: PlaybackException) { skipOn() }
+        override fun onPlayerError(error: PlaybackException) {
+            skipOn()
+        }
 
         /** One broken file shouldn't end the music, but don't spin through a whole broken library. */
         private fun skipOn(): Boolean {
@@ -285,7 +305,9 @@ class PlaybackService : MediaSessionService() {
     /** Controllers only pass media IDs; look the songs up here. */
     private inner class FindSongs : MediaSession.Callback {
         override fun onAddMediaItems(
-            mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: List<MediaItem>
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            mediaItems: List<MediaItem>
         ): ListenableFuture<List<MediaItem>> {
             // A new queue.
             backwards = false

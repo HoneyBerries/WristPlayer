@@ -22,16 +22,36 @@ class LibraryService : WearableListenerService() {
                 val context = applicationContext
                 when (path) {
                     LibraryRequest.GET -> Unit
+
                     LibraryRequest.DELETE_SONGS -> Library.delete(context, JSONArray(text).strings().toSet())
+
                     LibraryRequest.SAVE_PLAYLIST -> {
                         val new = Playlist.fromJson(JSONObject(text))
                         Saved.update(context) { saved ->
                             val exists = saved.playlists.any { it.id == new.id }
-                            saved.copy(playlists = if (exists) saved.playlists.map { if (it.id == new.id) new else it } else saved.playlists + new)
+                            saved.copy(
+                                playlists = if (exists) {
+                                    saved.playlists.map {
+                                        if (it.id ==
+                                            new.id
+                                        ) {
+                                            new
+                                        } else {
+                                            it
+                                        }
+                                    }
+                                } else {
+                                    saved.playlists + new
+                                }
+                            )
                         }
                     }
+
                     LibraryRequest.DELETE_PLAYLIST ->
-                        Saved.update(context) { saved -> saved.copy(playlists = saved.playlists.filter { it.id != text }) }
+                        Saved.update(context) { saved ->
+                            saved.copy(playlists = saved.playlists.filter { it.id != text })
+                        }
+
                     else -> return@runBlocking null
                 }
                 Tasks.forResult(Library.describe(context).encode())

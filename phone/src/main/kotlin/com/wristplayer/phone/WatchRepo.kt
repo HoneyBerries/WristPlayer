@@ -26,7 +26,7 @@ data class WatchState(
     /** The last known contents; kept while the watch is away. */
     val library: WatchLibrary? = null,
     val busy: Boolean = false,
-    val problem: String? = null,
+    val problem: String? = null
 )
 
 /** Everything the phone knows about the watch. */
@@ -34,12 +34,16 @@ object WatchRepo {
     private val _state = MutableStateFlow(WatchState())
     val state: StateFlow<WatchState> = _state
     private val oneAtATime = Mutex()
+
     /** For changes that must finish even if the screen that asked is closed. */
     private val appScope = MainScope()
+
     /** The latest playlist save or delete, so an editor recreated meanwhile can still learn how it went. */
     private var playlistChange: Pair<String, Deferred<Boolean>>? = null
+
     /** When a request last failed, unless one has worked or the connection has changed since. */
     private var failedAt: Long? = null
+
     /** A failure has been shown for this connection, so automatic refreshes stay quiet. */
     private var reported = false
     private const val RETRY_MS = 60_000L
@@ -56,7 +60,9 @@ object WatchRepo {
         val reconnected = setStatus(status)
         if (status !is WatchStatus.Ready) return
         // Without a library keep trying, but not on every check if the watch isn't answering.
-        val retry = _state.value.library == null && failedAt.let { it == null || SystemClock.elapsedRealtime() - it >= RETRY_MS }
+        val retry =
+            _state.value.library == null &&
+                failedAt.let { it == null || SystemClock.elapsedRealtime() - it >= RETRY_MS }
         if (reload || reconnected || retry) refresh(context, automatic = true)
     }
 
@@ -104,7 +110,10 @@ object WatchRepo {
 
     /** Returns whether it worked; if not, [WatchState.problem] says why. */
     private suspend fun request(
-        context: Context, path: String, data: String = "", automatic: Boolean = false,
+        context: Context,
+        path: String,
+        data: String = "",
+        automatic: Boolean = false
     ): Boolean = oneAtATime.withLock {
         val node = (_state.value.status as? WatchStatus.Ready)?.node
         if (node == null) {
@@ -126,7 +135,12 @@ object WatchRepo {
             failedAt = SystemClock.elapsedRealtime()
             if (!automatic || !reported) {
                 reported = true
-                _state.update { it.copy(problem = "The watch didn't answer. Keep it close and make sure Wrist Player there is up to date.") }
+                _state.update {
+                    it.copy(
+                        problem = "The watch didn't answer. Keep it close and " +
+                            "make sure Wrist Player there is up to date."
+                    )
+                }
             }
             false
         } finally {

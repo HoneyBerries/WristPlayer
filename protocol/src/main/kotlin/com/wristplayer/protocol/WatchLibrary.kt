@@ -1,25 +1,33 @@
 package com.wristplayer.protocol
 
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
+import org.json.JSONArray
+import org.json.JSONObject
 
 /** Requests the phone makes about the watch's library. Every answer is a fresh [WatchLibrary]. */
 object LibraryRequest {
     const val GET = "/library/get"
+
     /** Data: JSON array of song IDs. */
     const val DELETE_SONGS = "/library/delete-songs"
+
     /** Data: a [Playlist]; creates it, or replaces the one with the same ID. */
     const val SAVE_PLAYLIST = "/library/save-playlist"
+
     /** Data: the playlist ID. */
     const val DELETE_PLAYLIST = "/library/delete-playlist"
 }
 
 /** [id] is the file name on the watch. */
 data class WatchSong(
-    val id: String, val title: String, val artist: String, val album: String, val durationMs: Long, val size: Long,
+    val id: String,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val durationMs: Long,
+    val size: Long
 )
 
 data class Playlist(val id: String, val name: String, val songs: List<String>) {
@@ -32,15 +40,23 @@ data class Playlist(val id: String, val name: String, val songs: List<String>) {
 }
 
 data class WatchLibrary(
-    val songs: List<WatchSong>, val playlists: List<Playlist>, val freeBytes: Long, val totalBytes: Long,
+    val songs: List<WatchSong>,
+    val playlists: List<Playlist>,
+    val freeBytes: Long,
+    val totalBytes: Long
 ) {
     fun encode(): ByteArray {
         val json = JSONObject()
             .put("free", freeBytes).put("total", totalBytes)
             .put("playlists", JSONArray(playlists.map { it.toJson() }))
-            .put("songs", JSONArray(songs.map {
-                JSONArray(listOf(it.id, it.title, it.artist, it.album, it.durationMs, it.size))
-            }))
+            .put(
+                "songs",
+                JSONArray(
+                    songs.map {
+                        JSONArray(listOf(it.id, it.title, it.artist, it.album, it.durationMs, it.size))
+                    }
+                )
+            )
         return pack(json.toString())
     }
 
@@ -51,14 +67,21 @@ data class WatchLibrary(
                 songs = json.getJSONArray("songs").let { all ->
                     List(all.length()) { i ->
                         val s = all.getJSONArray(i)
-                        WatchSong(s.getString(0), s.getString(1), s.getString(2), s.getString(3), s.getLong(4), s.getLong(5))
+                        WatchSong(
+                            s.getString(0),
+                            s.getString(1),
+                            s.getString(2),
+                            s.getString(3),
+                            s.getLong(4),
+                            s.getLong(5)
+                        )
                     }
                 },
                 playlists = json.getJSONArray("playlists").let { all ->
                     List(all.length()) { Playlist.fromJson(all.getJSONObject(it)) }
                 },
                 freeBytes = json.getLong("free"),
-                totalBytes = json.getLong("total"),
+                totalBytes = json.getLong("total")
             )
         }
     }
