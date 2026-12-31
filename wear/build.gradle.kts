@@ -12,8 +12,8 @@ android {
         applicationId = "com.wristplayer.app"
         minSdk = 30
         targetSdk = 36
-        versionCode = 100002
-        versionName = "2.0"
+        versionCode = 100003
+        versionName = "2.1"
     }
     signingConfigs {
         create("shared") {

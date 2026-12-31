@@ -38,9 +38,9 @@ object Sunset {
 
     /** Cover colours for songs without art; the same song always gets the same pair. */
     private val covers = listOf(
-        Color(0xFFFFB547) to Color(0xFFFF4F7B), Color(0xFFFF7A5C) to Color(0xFF9B3FF2),
-        Color(0xFFFF4F8B) to Color(0xFF5B3FF2), Color(0xFF38C9C0) to Color(0xFF5661F0),
-        Color(0xFFFFC857) to Color(0xFF1FA67A), Color(0xFF6EA8FF) to Color(0xFFC04FE0),
+        Color(0xFFF08A1C) to Color(0xFFF03A6A), Color(0xFFFF7A5C) to Color(0xFF9B3FF2),
+        Color(0xFFFF4F8B) to Color(0xFF5B3FF2), Color(0xFF1FA8A0) to Color(0xFF5661F0),
+        Color(0xFFE0A020) to Color(0xFF168A64), Color(0xFF5590F0) to Color(0xFFB83FDC),
     )
 
     fun cover(text: String): Brush {

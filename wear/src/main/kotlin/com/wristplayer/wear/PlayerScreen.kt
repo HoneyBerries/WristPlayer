@@ -142,11 +142,11 @@ fun PlayerScreen(player: Player?, openOptions: () -> Unit) {
     }
 }
 
-/** The cover, darkened so the controls stay readable. */
+/** The cover, dark enough that the controls stay readable even over a white one. */
 @Composable
 private fun Backdrop(title: String, song: Song?) {
     val art = rememberArt(song?.art)
-    if (art != null) Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = 0.35f)
+    if (art != null) Image(art, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = 0.2f)
     else if (title.isNotEmpty()) Box(Modifier.fillMaxSize().background(Sunset.cover(title), alpha = 0.28f))
 }
 

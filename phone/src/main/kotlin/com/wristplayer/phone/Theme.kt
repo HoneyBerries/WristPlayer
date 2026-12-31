@@ -23,12 +23,12 @@ object Sunset {
     val Pink = Color(0xFFFF4F8B)
     val Violet = Color(0xFF7B3FF2)
     /** Dark enough for white text. */
-    val banner = Brush.linearGradient(listOf(Color(0xFFE2533A), Color(0xFFD42E6C), Color(0xFF6B35D9)))
+    val banner = Brush.linearGradient(listOf(Color(0xFFCF432B), Color(0xFFD42E6C), Color(0xFF6B35D9)))
 
     private val covers = listOf(
-        Color(0xFFFFB547) to Color(0xFFFF4F7B), Color(0xFFFF7A5C) to Color(0xFF9B3FF2),
-        Color(0xFFFF4F8B) to Color(0xFF5B3FF2), Color(0xFF38C9C0) to Color(0xFF5661F0),
-        Color(0xFFFFC857) to Color(0xFF1FA67A), Color(0xFF6EA8FF) to Color(0xFFC04FE0),
+        Color(0xFFF08A1C) to Color(0xFFF03A6A), Color(0xFFFF7A5C) to Color(0xFF9B3FF2),
+        Color(0xFFFF4F8B) to Color(0xFF5B3FF2), Color(0xFF1FA8A0) to Color(0xFF5661F0),
+        Color(0xFFE0A020) to Color(0xFF168A64), Color(0xFF5590F0) to Color(0xFFB83FDC),
     )
 
     /** The same text always gets the same colours, on the watch too. */
