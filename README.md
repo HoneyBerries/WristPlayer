@@ -47,4 +47,5 @@ Debug builds of the watch app also play through the speaker, for testing on an e
 
 ## License
 
-[GNU General Public License, version 3](LICENSE).
+[GNU General Public License, version 3](LICENSE), with an
+[additional permission](LICENSE-EXCEPTION.md) to combine it with Google Play services libraries.
